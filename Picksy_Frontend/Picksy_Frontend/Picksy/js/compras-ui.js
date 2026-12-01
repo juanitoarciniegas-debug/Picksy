@@ -63,8 +63,14 @@
     for (const c of carritos) {
       selector.append(el("option", { value: String(c.id), text: `${c.nombre || "Carrito " + c.id} · presupuesto ${pesos.format(c.presupuesto)}` }));
     }
-    selector.append(el("option", { value: "nuevo", text: "+ Crear un carrito nuevo" }));
-    if (carritos.length === 0) selector.value = "nuevo";
+    // Si ya se llegó al límite de carritos del plan, no se ofrece crear otro.
+    const limiteCarritos = window.PicksyLimites
+      ? PicksyLimites.mensajeCarritosAgotados(PicksyLimites.leerLimites(PicksyLimites.usuarioEnCache(), carritos.length))
+      : "";
+    if (!limiteCarritos) {
+      selector.append(el("option", { value: "nuevo", text: "+ Crear un carrito nuevo" }));
+      if (carritos.length === 0) selector.value = "nuevo";
+    }
 
     const nombre = el("input", { type: "text", id: "dlgNombre", maxlength: "100", placeholder: "Nombre (opcional), por ejemplo «Mercado»" });
     const presupuesto = el("input", { type: "number", id: "dlgPresupuesto", min: "1", step: "1", placeholder: "Presupuesto del carrito ($)" });
@@ -103,7 +109,9 @@
     });
 
     cuerpo.replaceChildren(
-      el("label", { for: "dlgCarrito", text: "Carrito" }), selector, cajaNuevo,
+      el("label", { for: "dlgCarrito", text: "Carrito" }), selector,
+      ...(limiteCarritos ? [el("p", { class: "dialogo-error", text: limiteCarritos })] : []),
+      cajaNuevo,
       el("label", { for: "dlgPrioridad", text: "¿Qué tan importante es para ti?" }), prioridad,
       mensaje, guardar,
     );

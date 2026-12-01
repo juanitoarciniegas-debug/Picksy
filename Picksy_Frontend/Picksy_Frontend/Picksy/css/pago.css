@@ -69,3 +69,12 @@
 .metodo-opcion { display: flex; align-items: flex-start; gap: 8px; }
 .metodo-opcion .opcion { flex: 1; }
 .metodo-opcion .button-mini { margin-top: 2px; }
+
+/* Pantallas de pago: cargando y rechazado; validación de tarjeta de prueba */
+.spinner { width: 48px; height: 48px; margin: 4px auto 16px; border: 4px solid var(--green-soft); border-top-color: var(--green); border-radius: 50%; animation: pago-giro .9s linear infinite; }
+@keyframes pago-giro { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } }
+.icono-rechazo { background: #B54E51; color: #fff; }
+.etiqueta-estado.rechazado { background: #F4E1E1; color: #B54E51; }
+.nota-prueba { margin: 0; font-size: 12px; line-height: 1.4; color: #8A5A12; }
+.nota-prueba:empty { display: none; }

@@ -170,3 +170,11 @@ a.nav-link { text-decoration: none; display: inline-block; }
     transform: translateY(0) scale(1);
   }
 }
+/* CSP: antes eran style="..." escritos desde carrito.js (bloqueados sin 'unsafe-inline'). */
+.input-presupuesto { max-width: 150px; }
+.bloque-calcular { margin-top: 14px; }
+
+/* Resumen de límites del plan: "Te quedan X carritos y X búsquedas hoy" */
+.resumen-limites { margin: 8px 0 0; font-size: 13px; font-weight: 700; color: var(--green); }
+.resumen-limites.agotado { color: #B54E51; }
+.resumen-limites:empty { display: none; }

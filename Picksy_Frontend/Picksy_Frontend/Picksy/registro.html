@@ -86,6 +86,33 @@
                     >
                     <small class="field-error" id="registerEmailError"></small>
 
+                    <div class="email-verification">
+                        <button class="button button-secondary button-wide" id="sendEmailCode" type="button">
+                            Enviar código de verificación
+                        </button>
+                        <div id="emailCodePanel" hidden>
+                            <label for="emailVerificationCode">Código enviado a tu correo</label>
+                            <input
+                                id="emailVerificationCode"
+                                type="text"
+                                inputmode="numeric"
+                                autocomplete="one-time-code"
+                                maxlength="8"
+                                placeholder="Código de verificación"
+                            >
+                            <button class="button button-secondary button-wide" id="verifyEmailCode" type="button">
+                                Verificar correo
+                            </button>
+                            <p class="code-help">
+                                ¿No te llegó? Revisa spam o correo no deseado. Podrás pedir otro código
+                                60 segundos después de cada envío.
+                            </p>
+                        </div>
+                        <p id="emailVerificationFeedback" class="register-feedback info" role="status" aria-live="polite">
+                            Verifica tu correo antes de crear la cuenta.
+                        </p>
+                    </div>
+
                     <label for="registerPassword" class="register-label-spaced">
                         Contraseña
                     </label>
@@ -133,8 +160,8 @@
                         aria-live="polite"
                     ></p>
 
-                    <button class="button button-primary button-wide" type="submit">
-                        Crear mi cuenta <span>→</span>
+                    <button class="button button-primary button-wide" id="createAccountButton" type="submit" disabled>
+                        Verifica tu correo para continuar
                     </button>
                 </form>
 
@@ -147,7 +174,7 @@
                 </a>
 
                 <p class="prototype-note">
-                    Picksy · Tu cuenta se crea al confirmar Google Authenticator.
+                    Picksy · Primero verifica tu correo y después configura Google Authenticator.
                 </p>
 
             </div>
