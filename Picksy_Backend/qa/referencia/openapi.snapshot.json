@@ -684,6 +684,50 @@
       "422"
     ]
   },
+  "POST /api/v1/auth/registro/enviar-codigo": {
+    "cuerpo": {
+      "campos": {
+        "correo": {
+          "format": "email",
+          "type": "string"
+        }
+      },
+      "obligatorios": [
+        "correo"
+      ],
+      "type": "object"
+    },
+    "parametros": {},
+    "respuestas": [
+      "200",
+      "422"
+    ]
+  },
+  "POST /api/v1/auth/registro/verificar-correo": {
+    "cuerpo": {
+      "campos": {
+        "codigo": {
+          "maxLength": 10,
+          "minLength": 4,
+          "type": "string"
+        },
+        "correo": {
+          "format": "email",
+          "type": "string"
+        }
+      },
+      "obligatorios": [
+        "codigo",
+        "correo"
+      ],
+      "type": "object"
+    },
+    "parametros": {},
+    "respuestas": [
+      "200",
+      "422"
+    ]
+  },
   "POST /api/v1/carritos": {
     "cuerpo": {
       "campos": {

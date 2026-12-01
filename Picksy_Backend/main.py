@@ -14,7 +14,8 @@ from moderacion import router as moderacion_router    # CAMBIO (roles): activar/
 from pagos import router as pagos_router                # CAMBIO (pagos): métodos de pago, planes y pagos
 from precios import router as precios_router            # CAMBIO (RF-16): variación de precios
 from recuperacion import router as recuperacion_router  # CAMBIO: recuperar contraseña
-from soporte import router as soporte_router          # CAMBIO (roles): ayuda a usuarios
+from soporte import router as soporte_router
+from verificacion_correo import router as verificacion_correo_router   # CAMBIO (correo verificado): código por correo al registrarse          # CAMBIO (roles): ayuda a usuarios
 
 app = FastAPI(title="Picksy API", version="1.0.0")
 
@@ -33,7 +34,7 @@ app.add_middleware(
 )
 
 ROUTERS = [
-    auth_router, dos_factores_router, recuperacion_router, busqueda_router,
+    auth_router, verificacion_correo_router, dos_factores_router, recuperacion_router, busqueda_router,
     historial_router, carritos_router, precios_router, pagos_router, admin_router,
     soporte_router, analista_router, moderacion_router,   # CAMBIO (roles nuevos)
 ]

@@ -3,7 +3,7 @@ ROLES NUEVOS (RF-19, PROPUESTO por QA): premium, soporte, analista y moderador d
 
 No existe el rol 'invitado': el profesor exigió que nadie entre sin registrarse (ver roles.py).
 
-  premium            sin límite diario de búsquedas (también quien tiene una membresía vigente)
+  premium            tope propio de búsquedas por día (100; también quien tiene una membresía vigente) y hasta 50 carritos
   soporte            ve datos básicos, desbloquea cuentas y cierra sesiones; NO toca administradores
   analista           estadísticas agregadas, sin datos personales
   moderador_tiendas  activa o desactiva tiendas (una tienda desactivada no se consulta)
@@ -128,7 +128,7 @@ def test_cp19_30_un_usuario_normal_se_topa_con_el_limite_y_recibe_429(client, ti
     assert (me["premium"], me["limite_diario"], me["busquedas_hoy"], me["busquedas_restantes"]) == (False, 3, 3, 0)
 
 
-def test_cp19_31_un_premium_y_el_personal_no_tienen_limite(client, tiendas, limite, termino):
+def test_cp19_31_el_premium_tiene_su_propio_tope_y_el_personal_no_tiene_limite(client, tiendas, limite, termino):
     limite(2)
     tiendas.poner("Éxito", producto("Éxito", "Nevera", 450_000))
     for rol in ["premium", "soporte", "analista", "moderador_tiendas", "admin"]:
@@ -136,11 +136,15 @@ def test_cp19_31_un_premium_y_el_personal_no_tienen_limite(client, tiendas, limi
         for _ in range(4):
             assert buscar(client, termino, 900_000, c.cab).status_code == 200, rol
         me = client.get("/auth/me", headers=c.cab).json()
-        assert me["limite_diario"] is None and me["busquedas_restantes"] is None
+        if rol == "premium":   # CAMBIO (RF-18): el premium ya no es ilimitado, tiene 100 búsquedas al día
+            assert me["limite_diario"] == config.BUSQUEDAS_DIARIAS_PREMIUM == 100
+            assert me["limite_carritos"] == 50
+        else:
+            assert me["limite_diario"] is None and me["busquedas_restantes"] is None
         assert me["premium"] is (rol == "premium")
 
 
-def test_cp19_32_una_membresia_vigente_quita_el_limite_y_una_vencida_no(client, tiendas, limite, termino):
+def test_cp19_32_una_membresia_vigente_sube_el_limite_y_una_vencida_no(client, tiendas, limite, termino):
     limite(2)
     tiendas.poner("Éxito", producto("Éxito", "Nevera", 450_000))
     vigente, vencida = cuenta_con_sesion(client), cuenta_con_sesion(client)
@@ -150,11 +154,35 @@ def test_cp19_32_una_membresia_vigente_quita_el_limite_y_una_vencida_no(client, 
                 (id_de(vencida.correo),))
     for _ in range(4):
         assert buscar(client, termino, 900_000, vigente.cab).status_code == 200
-    assert client.get("/auth/me", headers=vigente.cab).json()["premium"] is True
+    me_vigente = client.get("/auth/me", headers=vigente.cab).json()
+    assert me_vigente["premium"] is True and me_vigente["limite_diario"] == 100 and me_vigente["limite_carritos"] == 50
     assert buscar(client, termino, 900_000, vencida.cab).status_code == 200
     assert buscar(client, termino, 900_000, vencida.cab).status_code == 200
     assert buscar(client, termino, 900_000, vencida.cab).status_code == 429
     assert client.get("/auth/me", headers=vencida.cab).json()["premium"] is False
+
+
+def test_cp19_37_el_premium_tambien_se_topa_con_su_limite_y_recibe_429(client, tiendas, limite, termino, monkeypatch):
+    limite(2)
+    monkeypatch.setattr(config, "BUSQUEDAS_DIARIAS_PREMIUM", 3)
+    tiendas.poner("Éxito", producto("Éxito", "Nevera", 450_000))
+    c = cuenta_con_rol(client, "premium")
+    for _ in range(3):
+        assert buscar(client, termino, 900_000, c.cab).status_code == 200
+    r = buscar(client, termino, 900_000, c.cab)
+    assert r.status_code == 429 and int(r.headers["Retry-After"]) > 0
+    me = client.get("/auth/me", headers=c.cab).json()
+    assert (me["limite_diario"], me["busquedas_hoy"], me["busquedas_restantes"]) == (3, 3, 0)
+
+
+def test_cp19_38_carritos_5_para_el_usuario_normal_y_50_para_el_premium(client):
+    normal, premium = cuenta_con_sesion(client), cuenta_con_rol(client, "premium")
+    estados = [client.post("/carritos", json={"nombre": f"n{i}", "presupuesto": 100_000}, headers=normal.cab).status_code
+               for i in range(6)]
+    assert estados == [201] * 5 + [409]
+    estados = [client.post("/carritos", json={"nombre": f"p{i}", "presupuesto": 100_000}, headers=premium.cab).status_code
+               for i in range(51)]
+    assert estados == [201] * 50 + [409]
 
 
 def test_cp19_33_borrar_el_historial_no_reinicia_el_contador(client, tiendas, limite, termino):

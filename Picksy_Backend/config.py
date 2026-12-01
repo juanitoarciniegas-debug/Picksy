@@ -57,10 +57,27 @@ REDIS_URL = os.getenv("REDIS_URL", "").strip()
 # 0 = nunca reintentar (comportamiento anterior).
 TIENDA_REINTENTOS = _entero("TIENDA_REINTENTOS", 1)
 
-# CAMBIO (roles): búsquedas por día de una cuenta con rol 'usuario' SIN membresía activa.
-# Premium (rol o membresía vigente) y el personal (soporte, analista, moderador, admin) no tienen límite.
-# 0 = sin límite para todos (útil para una prueba de carga). Se reinicia a medianoche, hora de Colombia.
-BUSQUEDAS_DIARIAS_USUARIO = _entero("BUSQUEDAS_DIARIAS_USUARIO", 30)
+# CAMBIO (planes y límites, ERS v1.1 RF-18): límites por plan. Se cambian SOLO aquí o en el .env.
+#   Cuenta normal ('usuario' sin membresía): 10 búsquedas al día y 5 carritos.
+#   Premium (rol 'premium' o membresía vigente): 100 búsquedas al día y 50 carritos.
+#   Personal (soporte, analista, moderador de tiendas y admin): sin límite de búsquedas y 50 carritos.
+# 0 = sin límite de búsquedas (útil para una prueba de carga). El contador se reinicia a medianoche, hora de Colombia.
+BUSQUEDAS_DIARIAS_USUARIO = _entero("BUSQUEDAS_DIARIAS_USUARIO", 10)
+BUSQUEDAS_DIARIAS_PREMIUM = _entero("BUSQUEDAS_DIARIAS_PREMIUM", 100)
+CARRITOS_USUARIO = _entero("CARRITOS_USUARIO", 5)
+CARRITOS_PREMIUM = _entero("CARRITOS_PREMIUM", 50)
+
+# CAMBIO (verificación de correo): para crear una cuenta hay que demostrar que el correo existe y es de quien se registra.
+# Se envía un código de 6 dígitos al correo. 1 = obligatorio (producción). 0 = apagado (solo para desarrollo o pruebas).
+VERIFICAR_CORREO = os.getenv("VERIFICAR_CORREO", "1").strip() not in ("0", "false", "no")
+CODIGO_CORREO_MINUTOS = _entero("CODIGO_CORREO_MINUTOS", 10)        # cuánto vale el código
+CODIGO_CORREO_ESPERA_SEG = _entero("CODIGO_CORREO_ESPERA_SEG", 60)  # espera mínima entre dos envíos al mismo correo
+CODIGO_CORREO_MAX_ENVIOS = _entero("CODIGO_CORREO_MAX_ENVIOS", 5)   # envíos por correo cada hora
+CODIGO_CORREO_MAX_INTENTOS = _entero("CODIGO_CORREO_MAX_INTENTOS", 5)  # códigos equivocados antes de pedir uno nuevo
+CORREO_VERIFICADO_MINUTOS = _entero("CORREO_VERIFICADO_MINUTOS", 60)   # tiempo para terminar el registro tras verificar
+
+# CAMBIO (pagos cifrados): clave que cifra los datos del método de pago en la base. Si no se define, se deriva de TOTP_CLAVE.
+PAGOS_CLAVE = os.getenv("PAGOS_CLAVE", "").strip()
 
 # CAMBIO (ERS: 10 tiendas) — OPCIONAL. Mercado Libre se activa SOLO si hay credenciales de su API.
 # Se obtienen creando una aplicación en el DevCenter de Mercado Libre (ver MANUAL_OPERACION.md, sección 7).

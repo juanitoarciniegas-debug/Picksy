@@ -55,7 +55,20 @@ Si subes scripts `.sh` desde Windows y fallan con `\r: command not found`, convi
 
 **Roles y límite diario:** el significado de cada rol está en `ROLES_Y_PERMISOS.md`. Al actualizar desde una versión sin roles,
 `python preparar_base.py` actualiza solo la restricción de roles y crea la tabla `uso_diario`. Si vas a hacer una prueba de
-carga, pon `BUSQUEDAS_DIARIAS_USUARIO=0` en el `.env` y reinicia (el límite diario de 30 búsquedas por cuenta se vería como fallas).
+carga, pon `BUSQUEDAS_DIARIAS_USUARIO=0` en el `.env` y reinicia (el límite diario de 10 búsquedas por cuenta se vería como fallas).
+
+**Versión 7 (correo verificado, límites por plan, pagos cifrados):**
+- *Registro con correo verificado:* antes de crear la cuenta se pide un código de 6 dígitos que llega al correo
+  (`POST /auth/registro/enviar-codigo` y `POST /auth/registro/verificar-correo`; el código dura 10 minutos, se puede pedir otro cada 60 s
+  y como máximo 5 veces por hora, y falla tras 5 intentos). Se rechazan correos desechables y dominios sin servidor de correo.
+  Necesita el envío de correos configurado (`SMTP_HOST`, `SMTP_USUARIO`, `SMTP_CLAVE`, `SMTP_REMITENTE`). Para apagarlo en pruebas: `VERIFICAR_CORREO=0`.
+- *Límites por plan:* ver `ROLES_Y_PERMISOS.md` (10 y 5 en el plan normal; 100 y 50 en Premium).
+- *Pagos simulados y cifrados:* los datos del método de pago (últimos 4 dígitos, banco) se guardan cifrados (Fernet) y cada pago lleva una firma HMAC.
+  La clave sale de `PAGOS_CLAVE` o, si no existe, se deriva de `TOTP_CLAVE`: **respalda esa clave**, sin ella no se pueden leer los métodos guardados.
+  Tarjetas de prueba: terminan en `4242` (aprobada), `0002` (el banco rechazó), `9995` (fondos insuficientes), `0069` (vencida), `0127` (CVV), `0119` (error de procesamiento).
+  Un pago rechazado queda en estado `rechazado` y envía un correo al usuario.
+- *Al actualizar:* `python preparar_base.py` crea la tabla `verificaciones_correo` y las columnas nuevas (no borra nada) y
+  `python migrar_cifrado_pagos.py` cifra los métodos de pago que ya existían (`--solo-contar` para ver cuántos; `--deshacer` para volver atrás).
 
 ## 3. Respaldos y restauración
 

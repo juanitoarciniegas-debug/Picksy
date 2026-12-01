@@ -240,6 +240,54 @@ CREATE TABLE IF NOT EXISTS uso_diario (
     PRIMARY KEY (usuario_id, dia)
 );
 
+-- 15. CAMBIO (pagos simulados y cifrados). Se pueden ejecutar todas las veces que haga falta.
+--     metodos_pago: "token" es un identificador opaco (como el que da una pasarela real) y "datos_cifrados" guarda
+--     los últimos 4 dígitos y el banco CIFRADOS (Fernet). En las filas nuevas ultimos4 y banco quedan vacíos.
+ALTER TABLE metodos_pago ADD COLUMN IF NOT EXISTS token          VARCHAR(40);
+ALTER TABLE metodos_pago ADD COLUMN IF NOT EXISTS datos_cifrados TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_metodos_pago_token ON metodos_pago (token) WHERE token IS NOT NULL;
+
+--     pagos_membresia: ahora un pago puede quedar "rechazado" (la pasarela simulada no lo aprobó).
+--     codigo_autorizacion = código que devuelve la pasarela al aprobar; motivo_rechazo = por qué no se aprobó;
+--     firma = HMAC del pago (referencia, valor, estado, usuario): permite detectar si alguien alteró el registro.
+ALTER TABLE pagos_membresia ADD COLUMN IF NOT EXISTS codigo_autorizacion VARCHAR(20);
+ALTER TABLE pagos_membresia ADD COLUMN IF NOT EXISTS motivo_rechazo      VARCHAR(120);
+ALTER TABLE pagos_membresia ADD COLUMN IF NOT EXISTS firma               VARCHAR(64);
+DO $$
+DECLARE
+    c RECORD;
+    ya_actualizada BOOLEAN := FALSE;
+BEGIN
+    FOR c IN
+        SELECT conname, pg_get_constraintdef(oid) AS definicion
+        FROM pg_constraint
+        WHERE conrelid = 'pagos_membresia'::regclass AND contype = 'c' AND pg_get_constraintdef(oid) ~ '\mestado\M'
+    LOOP
+        IF c.definicion LIKE '%rechazado%' THEN
+            ya_actualizada := TRUE;
+        ELSE
+            EXECUTE format('ALTER TABLE pagos_membresia DROP CONSTRAINT %I', c.conname);
+        END IF;
+    END LOOP;
+    IF NOT ya_actualizada THEN
+        ALTER TABLE pagos_membresia ADD CONSTRAINT pagos_membresia_estado_check
+            CHECK (estado IN ('pendiente', 'pagado', 'cancelado', 'rechazado'));
+    END IF;
+END $$;
+
+-- 16. CAMBIO (correo verificado): código que se envía al correo ANTES de crear la cuenta.
+--     Solo se guarda la huella (HMAC) del código, nunca el código. "verificado_en" se llena al acertar el código.
+CREATE TABLE IF NOT EXISTS verificaciones_correo (
+    correo        VARCHAR(255) PRIMARY KEY,
+    codigo_huella VARCHAR(64)  NOT NULL,
+    expira_en     TIMESTAMPTZ  NOT NULL,
+    intentos      INTEGER      NOT NULL DEFAULT 0,
+    enviado_en    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    envios        INTEGER      NOT NULL DEFAULT 1,
+    ventana_desde TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    verificado_en TIMESTAMPTZ
+);
+
 -- =====================================================
 -- DATOS INICIALES: las 10 tiendas
 -- =====================================================

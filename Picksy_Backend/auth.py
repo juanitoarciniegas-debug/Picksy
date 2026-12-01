@@ -13,6 +13,7 @@ import limitador
 import totp
 from database import engine
 from roles import estado_cupo
+from verificacion_correo import correo_verificado, olvidar_verificacion
 
 router = APIRouter(prefix="/auth", tags=["Autenticación"])
 
@@ -63,6 +64,11 @@ def registro(datos: RegistroEntrada, request: Request):
         ).first()
         if existe:
             raise HTTPException(status_code=409, detail="Ya existe una cuenta con ese correo")
+
+        # CAMBIO (verificación de correo): no se crea ni el registro pendiente si ese correo no demostró que es suyo
+        # (POST /auth/registro/enviar-codigo y /verificar-correo). El navegador también lo revisa, pero aquí es la barrera real.
+        if config.VERIFICAR_CORREO and not correo_verificado(conn, correo):
+            raise HTTPException(status_code=403, detail="Debes verificar tu correo antes de crear la cuenta.")
 
         # Limpieza: registros vencidos y cualquier intento anterior con este mismo correo.
         conn.execute(text("DELETE FROM registros_pendientes WHERE expira_en < NOW() OR correo = :correo"),
@@ -137,6 +143,8 @@ def registro_confirmar(datos: RegistroConfirmarEntrada):
                     error = "Ya existe una cuenta con ese correo"
                     codigo_error = 409
                 conn.execute(text("DELETE FROM registros_pendientes WHERE token = :t"), {"t": datos.token_registro})
+                if error is None or codigo_error == 409:
+                    olvidar_verificacion(conn, pendiente.correo)   # la verificación ya cumplió su función
                 if error is None:
                     return {
                         "mensaje": "Cuenta creada correctamente. Ya puedes iniciar sesión con tu correo, contraseña y código.",
