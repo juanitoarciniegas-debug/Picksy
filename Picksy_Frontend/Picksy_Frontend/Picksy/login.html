@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="es" data-guardia="publica">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -11,19 +11,7 @@
   <title>Iniciar sesión | Picksy</title>
   <link rel="stylesheet" href="css/styles.css">
 
-  <script>
-    try {
-      const token =
-        localStorage.getItem("picksy_token") ||
-        sessionStorage.getItem("picksy_token");
-
-      if (token) {
-        location.replace("index.html");
-      }
-    } catch (error) {
-      console.error("No se pudo comprobar la sesión:", error);
-    }
-  </script>
+  <script src="js/guardia.js"></script>
 
   <script src="js/api.js" defer></script>
   <script src="js/login.js" defer></script>

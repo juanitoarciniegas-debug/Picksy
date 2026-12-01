@@ -9,11 +9,10 @@
   <link rel="stylesheet" href="css/cuenta.css">
   <link rel="stylesheet" href="css/carrito.css">
   <!-- CAMBIO (backend): página nueva. Sin sesión manda al login. -->
-  <script>
-    try { if (!localStorage.getItem("picksy_token") && !sessionStorage.getItem("picksy_token")) location.replace("login.html"); } catch (e) { }
-  </script>
+  <script src="js/guardia.js"></script>
   <script src="js/api.js" defer></script>
   <script src="js/compras-ui.js" defer></script>
+  <script src="js/limites.js" defer></script>
   <script src="js/carrito.js" defer></script>
 </head>
 
@@ -41,6 +40,7 @@
       para que lo más importante quepa en tu presupuesto.
     </p>
     <p class="form-feedback" id="carritoFeedback" role="status" aria-live="polite"></p>
+    <p class="resumen-limites" id="resumenLimites" aria-live="polite"></p>
 
     <div class="carritos-grid">
       <aside>

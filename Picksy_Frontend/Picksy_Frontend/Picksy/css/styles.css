@@ -1134,8 +1134,10 @@ textarea:focus-visible {
 
 .login-mini-card {
     position: absolute;
-    bottom: 0;
-    left: -55px;
+    bottom: 24px;
+    left: 24px;
+    max-width: calc(100% - 48px);
+    box-sizing: border-box;
     background: white;
     color: var(--green);
     padding: 13px 16px;
@@ -1145,6 +1147,7 @@ textarea:focus-visible {
     align-items: center;
     gap: 14px;
     font-size: 10px;
+    overflow-wrap: anywhere;
 }
 
 .login-mini-card strong {
@@ -2151,4 +2154,63 @@ textarea:focus-visible {
         animation-iteration-count: 1 !important;
         transition-duration: .01ms !important;
     }
+}
+
+/* Verificación de correo antes del registro */
+.email-verification {
+    margin: 10px 0 4px;
+}
+
+.email-verification #emailCodePanel {
+    display: grid;
+    gap: 9px;
+    margin-top: 12px;
+}
+
+.email-verification #emailCodePanel[hidden] {
+    display: none !important;
+}
+
+.email-verification #emailCodePanel label {
+    color: #39463A;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.email-verification #emailVerificationCode {
+    width: 100%;
+    min-height: 49px;
+    padding: 0 14px;
+    border: 1px solid #E1E5DC;
+    border-radius: 11px;
+    background: #FDFDFB;
+    color: var(--ink);
+    font-size: 15px;
+    letter-spacing: 2px;
+}
+
+.email-verification #emailVerificationCode:focus {
+    outline: none;
+    border-color: #8AA16B;
+    box-shadow: 0 0 0 3px rgba(138, 161, 107, .12);
+}
+
+.email-verification .register-feedback {
+    min-height: 18px;
+    margin: 8px 0 10px;
+    font-size: 11px;
+    line-height: 1.5;
+}
+
+.register-form button:disabled {
+    cursor: not-allowed;
+    opacity: .58;
+}
+
+/* Registro: ayuda bajo el campo del código de verificación */
+.email-verification .code-help {
+    margin: 8px 0 0;
+    font-size: 11px;
+    line-height: 1.5;
+    color: var(--muted, #6b7060);
 }

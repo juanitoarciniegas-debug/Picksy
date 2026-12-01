@@ -1,10 +1,6 @@
 document.addEventListener("DOMContentLoaded", () => {
     const registerForm = document.getElementById("registerForm");
-
-    if (!registerForm) {
-        console.error("No se encontró el formulario de registro.");
-        return;
-    }
+    if (!registerForm) return;
 
     const username = document.getElementById("username");
     const email = document.getElementById("registerEmail");
@@ -18,233 +14,345 @@ document.addEventListener("DOMContentLoaded", () => {
     const confirmPasswordError = document.getElementById("confirmPasswordError");
     const feedback = document.getElementById("registerFeedback");
 
-    // CAMBIO (backend): botón de envío, para bloquearlo mientras se espera la respuesta del servidor.
-    const botonEnviar = registerForm.querySelector('button[type="submit"]');
+    const sendCodeButton = document.getElementById("sendEmailCode");
+    const codePanel = document.getElementById("emailCodePanel");
+    const verificationCode = document.getElementById("emailVerificationCode");
+    const verifyCodeButton = document.getElementById("verifyEmailCode");
+    const verificationFeedback = document.getElementById("emailVerificationFeedback");
+    const createAccountButton = document.getElementById("createAccountButton");
 
-    // Escucha el envío del formulario.
+    let correoVerificado = null;
+    let codigoEnviado = false;
+
+    // ---- Espera entre envíos del código (60 s) ----
+    // La hora en que se puede volver a pedir un código se guarda en sessionStorage, así que
+    // recargar la página no permite saltarse la espera para ese mismo correo.
+    // OJO: esto es una ayuda de usabilidad. El límite real de reenvíos debe aplicarlo el backend.
+    const SEGUNDOS_ESPERA = 60;
+    const CLAVE_ESPERA = "picksyReenvioCodigo";
+    let temporizador = null;
+
+    function leerEspera() {
+        try {
+            return JSON.parse(sessionStorage.getItem(CLAVE_ESPERA) || "null");
+        } catch {
+            return null;
+        }
+    }
+
+    function guardarEspera(correo, segundos) {
+        try {
+            sessionStorage.setItem(
+                CLAVE_ESPERA,
+                JSON.stringify({ correo, hasta: Date.now() + segundos * 1000 })
+            );
+        } catch {
+            /* sin almacenamiento: la espera sigue funcionando mientras no se recargue */
+            esperaEnMemoria = { correo, hasta: Date.now() + segundos * 1000 };
+        }
+    }
+
+    let esperaEnMemoria = null;
+
+    function segundosRestantes(correo) {
+        const espera = leerEspera() || esperaEnMemoria;
+        if (!espera || espera.correo !== correo) return 0;
+        return Math.max(0, Math.ceil((espera.hasta - Date.now()) / 1000));
+    }
+
+    function detenerCuentaRegresiva() {
+        if (temporizador !== null) {
+            window.clearInterval(temporizador);
+            temporizador = null;
+        }
+    }
+
+    function textoBotonEnvio() {
+        return codigoEnviado ? "Reenviar código" : "Enviar código de verificación";
+    }
+
+    function iniciarCuentaRegresiva(correo) {
+        detenerCuentaRegresiva();
+
+        const pintar = () => {
+            // Si ya se verificó el correo, el botón se queda deshabilitado de forma permanente.
+            if (correoVerificado === correo) {
+                detenerCuentaRegresiva();
+                return false;
+            }
+
+            const resta = segundosRestantes(correo);
+            if (resta <= 0) {
+                detenerCuentaRegresiva();
+                sendCodeButton.disabled = false;
+                sendCodeButton.textContent = textoBotonEnvio();
+                return false;
+            }
+
+            sendCodeButton.disabled = true;
+            sendCodeButton.textContent = `${textoBotonEnvio()} en ${resta} s`;
+            return true;
+        };
+
+        if (pintar()) {
+            temporizador = window.setInterval(pintar, 1000);
+        }
+    }
+
+    // Si vuelve a escribirse un correo al que se le pidió un código hace menos de 60 s,
+    // se recupera el estado: panel del código visible y botón en espera.
+    function restaurarEsperaSiExiste(correo) {
+        if (!validarCorreo(correo) || segundosRestantes(correo) <= 0) return;
+
+        codigoEnviado = true;
+        codePanel.hidden = false;
+        mostrarEstadoVerificacion(
+            `Ya enviamos un código a ${correo}. Revísalo (y la carpeta de spam) antes de pedir otro.`,
+            "info"
+        );
+        iniciarCuentaRegresiva(correo);
+    }
+
+    function validarCorreo(correo) {
+        return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo);
+    }
+
+    function mostrarError(elemento, mensaje, campo) {
+        if (elemento) elemento.textContent = mensaje;
+        if (campo) {
+            campo.classList.toggle("invalid", Boolean(mensaje));
+            campo.setAttribute("aria-invalid", String(Boolean(mensaje)));
+        }
+    }
+
+    function mostrarFeedback(mensaje, tipo = "info") {
+        if (!feedback) return;
+        feedback.textContent = mensaje;
+        feedback.className = `register-feedback ${tipo}`;
+    }
+
+    function mostrarEstadoVerificacion(mensaje, tipo = "info") {
+        verificationFeedback.textContent = mensaje;
+        verificationFeedback.className = `register-feedback ${tipo}`;
+    }
+
+    function reiniciarVerificacionCorreo() {
+        detenerCuentaRegresiva();
+        correoVerificado = null;
+        codigoEnviado = false;
+        codePanel.hidden = true;
+        verificationCode.value = "";
+        createAccountButton.disabled = true;
+        createAccountButton.textContent = "Verifica tu correo para continuar";
+        sendCodeButton.disabled = false;
+        sendCodeButton.textContent = "Enviar código de verificación";
+        mostrarEstadoVerificacion("Verifica tu correo antes de crear la cuenta.", "info");
+    }
+
+    email.addEventListener("input", () => {
+        const correo = email.value.trim();
+        mostrarError(emailError, correo && !validarCorreo(correo)
+            ? "Ingresa un correo electrónico válido."
+            : "", email);
+
+        // La verificación pertenece a una dirección concreta. Si cambia, deja de ser válida.
+        if (correoVerificado !== null || codigoEnviado) {
+            reiniciarVerificacionCorreo();
+        }
+        mostrarFeedback("");
+        restaurarEsperaSiExiste(correo);
+    });
+
+    sendCodeButton.addEventListener("click", async () => {
+        const correo = email.value.trim();
+        mostrarError(emailError, "", email);
+
+        if (!validarCorreo(correo)) {
+            mostrarError(emailError, "Ingresa un correo electrónico válido.", email);
+            email.focus();
+            return;
+        }
+
+        if (!window.PicksyAPI) {
+            mostrarEstadoVerificacion("No se pudo cargar el servicio de verificación.", "error");
+            return;
+        }
+
+        // Aunque el botón esté deshabilitado, se vuelve a comprobar por si se manipula desde el navegador.
+        if (segundosRestantes(correo) > 0) {
+            iniciarCuentaRegresiva(correo);
+            return;
+        }
+
+        sendCodeButton.disabled = true;
+        sendCodeButton.textContent = "Enviando código...";
+        mostrarEstadoVerificacion("Enviando el código de verificación...", "info");
+
+        try {
+            // Solo se envía el correo. Nombre y contraseña permanecen en el navegador.
+            await PicksyAPI.enviarCodigoVerificacionRegistro(correo);
+
+            codigoEnviado = true;
+            codePanel.hidden = false;
+            verificationCode.value = ""; // el código anterior ya no sirve
+            guardarEspera(correo, SEGUNDOS_ESPERA);
+
+            mostrarEstadoVerificacion(
+                `Enviamos un código a ${correo}. Si no lo ves, revisa la carpeta de spam.`,
+                "success"
+            );
+            verificationCode.focus();
+        } catch (error) {
+            if (error.estado === 429) {
+                // Demasiadas solicitudes: se respeta el Retry-After del servidor si lo envía.
+                const espera = Number.isFinite(error.retryAfter) && error.retryAfter > 0
+                    ? error.retryAfter
+                    : SEGUNDOS_ESPERA;
+                guardarEspera(correo, espera);
+                mostrarEstadoVerificacion(error.message, "error");
+            } else {
+                mostrarEstadoVerificacion(error.message || "No fue posible enviar el código.", "error");
+                sendCodeButton.textContent = codigoEnviado ? "Reenviar código" : "Reintentar envío";
+            }
+        } finally {
+            // Si hay una espera activa, la cuenta regresiva decide cuándo se habilita el botón.
+            if (segundosRestantes(correo) > 0) {
+                iniciarCuentaRegresiva(correo);
+            } else {
+                sendCodeButton.disabled = false;
+            }
+        }
+    });
+
+    verifyCodeButton.addEventListener("click", async () => {
+        const correo = email.value.trim();
+        const codigo = verificationCode.value.trim();
+
+        if (!codigoEnviado || !validarCorreo(correo)) {
+            mostrarEstadoVerificacion("Primero solicita un código para este correo.", "error");
+            return;
+        }
+
+        if (!codigo) {
+            mostrarEstadoVerificacion("Escribe el código que recibiste por correo.", "error");
+            verificationCode.focus();
+            return;
+        }
+
+        verifyCodeButton.disabled = true;
+        verifyCodeButton.textContent = "Verificando...";
+        mostrarEstadoVerificacion("Comprobando el código...", "info");
+
+        try {
+            await PicksyAPI.verificarCorreoRegistro(correo, codigo);
+            correoVerificado = correo;
+            createAccountButton.disabled = false;
+            createAccountButton.textContent = "Crear mi cuenta →";
+            detenerCuentaRegresiva();
+            sendCodeButton.disabled = true;
+            sendCodeButton.textContent = "Correo verificado ✓";
+            mostrarEstadoVerificacion("Correo verificado correctamente. Ya puedes crear tu cuenta.", "success");
+        } catch (error) {
+            correoVerificado = null;
+            createAccountButton.disabled = true;
+            mostrarEstadoVerificacion(
+                error.estado === 429
+                    ? error.message
+                    : (error.message || "El código no es válido o ha vencido. Puedes pedir uno nuevo."),
+                "error"
+            );
+        } finally {
+            verifyCodeButton.disabled = false;
+            verifyCodeButton.textContent = "Verificar correo";
+        }
+    });
+
+    verificationCode.addEventListener("input", () => {
+        verificationCode.value = verificationCode.value.replace(/[^a-zA-Z0-9-]/g, "").slice(0, 12);
+    });
+
+    // Si el navegador autocompletó el correo, o se recargó la página durante la espera.
+    restaurarEsperaSiExiste(email.value.trim());
+
     registerForm.addEventListener("submit", async (event) => {
         event.preventDefault();
-
-        limpiarErrores();
+        mostrarError(nameError, "", username);
+        mostrarError(emailError, "", email);
+        mostrarError(passwordError, "", password);
+        mostrarError(confirmPasswordError, "", confirmPassword);
+        mostrarFeedback("");
 
         const nombre = username.value.trim();
         const correo = email.value.trim();
         const clave = password.value;
         const confirmarClave = confirmPassword.value;
 
-        let formularioValido = true;
+        let valido = true;
 
-        // Validar nombre.
         if (nombre.length < 2) {
-            mostrarError(nameError, "Ingresa un nombre de al menos 2 caracteres.");
-            formularioValido = false;
+            mostrarError(nameError, "Ingresa un nombre de al menos 2 caracteres.", username);
+            valido = false;
         }
 
-        // Validar correo.
         if (!validarCorreo(correo)) {
-            mostrarError(emailError, "Ingresa un correo electrónico válido.");
-            formularioValido = false;
+            mostrarError(emailError, "Ingresa un correo electrónico válido.", email);
+            valido = false;
         }
 
-        // Validar contraseña.
         if (clave.length < 8) {
-            mostrarError(passwordError, "La contraseña debe tener al menos 8 caracteres.");
-            formularioValido = false;
+            mostrarError(passwordError, "La contraseña debe tener al menos 8 caracteres.", password);
+            valido = false;
         } else if (clave.length > 50) {
-            // CAMBIO (backend): el backend rechaza contraseñas de más de 50 caracteres.
-            mostrarError(passwordError, "La contraseña no puede tener más de 50 caracteres.");
-            formularioValido = false;
+            mostrarError(passwordError, "La contraseña no puede tener más de 50 caracteres.", password);
+            valido = false;
         }
 
-        // Confirmar contraseña.
         if (clave !== confirmarClave) {
-            mostrarError(confirmPasswordError, "Las contraseñas no coinciden.");
-            formularioValido = false;
+            mostrarError(confirmPasswordError, "Las contraseñas no coinciden.", confirmPassword);
+            valido = false;
         }
 
-        // Aceptación de términos.
         if (!acceptTerms.checked) {
             mostrarFeedback("Debes aceptar los términos y condiciones.", "error");
-            formularioValido = false;
+            valido = false;
         }
 
-        if (!formularioValido) {
+        // Segunda barrera: aunque se fuerce el botón desde las herramientas del navegador,
+        // no se llama a POST /auth/registro sin haber verificado esta misma dirección.
+        if (correoVerificado !== correo) {
+            mostrarEstadoVerificacion("Debes verificar este correo antes de crear la cuenta.", "error");
+            valido = false;
+        }
+
+        if (!valido) return;
+
+        if (!window.PicksyAPI) {
+            mostrarFeedback("No se pudo cargar el servicio de registro.", "error");
             return;
         }
 
-        // Datos que posteriormente enviaremos al backend.
-        const usuario = {
-            nombre: nombre,
-            correo: correo,
-            password: clave
-        };
+        createAccountButton.disabled = true;
+        createAccountButton.textContent = "Creando registro...";
+        mostrarFeedback("Correo verificado. Preparando tu cuenta...", "info");
 
         try {
-            mostrarFeedback("Validando información...", "info");
+            // Este es el primer momento en que se envían nombre y contraseña al backend.
+            const resultado = await PicksyAPI.registrar({
+                nombre,
+                correo,
+                contrasena: clave
+            });
 
-            // CAMBIO (backend): se bloquea el botón para evitar enviar el formulario dos veces.
-            if (botonEnviar) botonEnviar.disabled = true;
-
-            // Preparada para conectar con el servicio de registro.
-            // (Ya conectada: ver la función registrarUsuario más abajo.)
-            const resultado = await registrarUsuario(usuario);
-
-            if (resultado.success) {
-                mostrarFeedback(
-                    "Datos correctos. Ahora configura Google Authenticator...",
-                    "success"
-                );
-
-                // CAMBIO (2FA obligatorio): la cuenta todavía NO existe. El servidor devolvió un QR; se pasa a
-                // configurar-2fa.html, donde la persona escanea el QR y escribe el código para crear la cuenta.
-                sessionStorage.setItem("picksy2FARegistro", JSON.stringify(resultado.datos));
-                registerForm.reset();
-                setTimeout(() => {
-                    window.location.href = "configurar-2fa.html";
-                }, 600);
-            } else {
-                mostrarFeedback(
-                    resultado.message || "No fue posible completar el registro.",
-                    "error"
-                );
-            }
-        } catch (error) {
-            console.error("Error durante el registro:", error);
-
-            mostrarFeedback(
-                "Ocurrió un error. Inténtalo de nuevo más tarde.",
-                "error"
+            sessionStorage.setItem(
+                "picksy2FARegistro",
+                JSON.stringify({ ...resultado, correo })
             );
-        } finally {
-            // CAMBIO (backend): se vuelve a habilitar el botón, haya salido bien o mal.
-            if (botonEnviar) botonEnviar.disabled = false;
+            registerForm.reset();
+            window.location.href = "configurar-2fa.html";
+        } catch (error) {
+            mostrarFeedback(error.message || "No fue posible completar el registro.", "error");
+            createAccountButton.disabled = false;
+            createAccountButton.textContent = "Crear mi cuenta →";
         }
     });
-
-    // Comprueba el formato básico del correo electrónico.
-    function validarCorreo(correo) {
-        const expresion = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-        return expresion.test(correo);
-    }
-
-    // Muestra un error junto al campo correspondiente.
-
-    function mostrarError(elemento, mensaje) {
-        if (!elemento) return;
-
-        elemento.textContent = mensaje;
-
-        const campoId = {
-            nameError: "username",
-            registerEmailError: "registerEmail",
-            registerPasswordError: "registerPassword",
-            confirmPasswordError: "confirmPassword"
-        };
-
-        const campo = document.getElementById(campoId[elemento.id]);
-
-        if (campo) {
-            campo.classList.add("invalid");
-        }
-    }
-
-    // Limpia los errores anteriores.
-    // CAMBIO (backend): esta función estaba definida dos veces en el archivo; la segunda
-    // anulaba a la primera y no quitaba la marca roja ("invalid") de los campos.
-    // Se dejó una sola, que limpia los textos de error, la marca roja y el mensaje general.
-    function limpiarErrores() {
-        [
-            nameError,
-            emailError,
-            passwordError,
-            confirmPasswordError
-        ].forEach((elemento) => {
-            if (elemento) {
-                elemento.textContent = "";
-            }
-        });
-
-        [
-            username,
-            email,
-            password,
-            confirmPassword
-        ].forEach((campo) => {
-            if (campo) {
-                campo.classList.remove("invalid");
-            }
-        });
-
-        if (feedback) {
-            feedback.textContent = "";
-            feedback.className = "register-feedback";
-        }
-    }
-
-    // Muestra mensajes generales del formulario.
-    function mostrarFeedback(mensaje, tipo) {
-        if (!feedback) return;
-
-        feedback.textContent = mensaje;
-        feedback.className = `register-feedback ${tipo}`;
-    }
-
-    /**
-     * FUNCIÓN CONECTADA AL BACKEND
-     *
-     * Antes: "Actualmente no crea usuarios ni guarda información.
-     * Cuando el backend esté disponible, aquí conectaremos
-     * el formulario con su API."
-     *
-     * CAMBIO (backend): ahora llama a PicksyAPI.registrar (definida en js/api.js), que envía
-     * los datos a POST /auth/registro del backend y devuelve { success, message }.
-     * Requiere que js/api.js esté cargado en registro.html ANTES de este archivo.
-     */
-    async function registrarUsuario(usuario) {
-        console.log("Datos preparados para el registro:", {
-            nombre: usuario.nombre,
-            correo: usuario.correo
-        });
-
-        // Ejemplo futuro de conexión (REEMPLAZADO por PicksyAPI.registrar, que usa la ruta real
-        // "/auth/registro" y el campo "contrasena" en lugar de "password"):
-        //
-        // const respuesta = await fetch("URL_DEL_BACKEND/registro", {
-        //     method: "POST",
-        //     headers: {
-        //         "Content-Type": "application/json"
-        //     },
-        //     body: JSON.stringify(usuario)
-        // });
-        //
-        // const resultado = await respuesta.json();
-        //
-        // if (!respuesta.ok) {
-        //     throw new Error(resultado.message || "Error de registro");
-        // }
-        //
-        // return resultado;
-
-        // CAMBIO (backend): si falta cargar js/api.js, se avisa con un mensaje claro.
-        if (typeof PicksyAPI === "undefined") {
-            return {
-                success: false,
-                message: "Falta cargar js/api.js en registro.html."
-            };
-        }
-
-        // Comportamiento anterior (provisional): no registraba usuarios reales.
-        // Ahora sí se crea el usuario en la base de datos del backend.
-        try {
-            // CAMBIO (2FA obligatorio): ahora devuelve { token_registro, qr, secreto, ... } en vez de crear el usuario.
-            const datos = await PicksyAPI.registrar({
-                nombre: usuario.nombre,
-                correo: usuario.correo,
-                contrasena: usuario.password // el backend espera "contrasena", no "password"
-            });
-            return { success: true, datos: { ...datos, correo: usuario.correo } };
-        } catch (error) {
-            return { success: false, message: error.message };
-        }
-    }
 });

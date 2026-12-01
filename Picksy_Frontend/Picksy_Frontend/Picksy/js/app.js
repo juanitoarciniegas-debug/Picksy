@@ -68,6 +68,7 @@ let ultimosResultados = null; // última respuesta de /buscar; permite reordenar
 let numeroBusqueda = 0;       // sirve para ignorar respuestas viejas si el usuario busca otra vez
 const PRODUCTOS_POR_PAGINA = 12;
 let paginaActual = 1;
+let ordenActual = "recommended";
 
 const formatoPesos = new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 });
 
@@ -100,7 +101,19 @@ function mostrarAvisos(avisos) {
 // MEMBRESÍA Y LÍMITE DE BÚSQUEDAS
 // ============================================
 
-const LIMITE_BUSQUEDAS_NORMAL = 30;
+// Carritos que ya tiene la persona (para el "te quedan X carritos"). null = aún no se sabe.
+let carritosUsados = null;
+let ultimoUsuario = null;
+
+async function cargarCarritosUsados() {
+  try {
+    const lista = await PicksyAPI.listarCarritos();
+    carritosUsados = Array.isArray(lista) ? lista.length : null;
+  } catch (error) {
+    carritosUsados = null; // si falla, se muestra solo la parte de búsquedas
+  }
+  if (ultimoUsuario) actualizarIndicadoresCuenta(ultimoUsuario);
+}
 
 // Actualiza los indicadores del encabezado.
 
@@ -110,6 +123,7 @@ function actualizarIndicadoresCuenta(usuario) {
   const enlacePremium = $("#enlacePremium");
 
   if (!usuario) return;
+  ultimoUsuario = usuario;
 
   const rol = usuario.rol;
   const esPremium = usuario.premium === true || rol === "premium";
@@ -120,7 +134,7 @@ function actualizarIndicadoresCuenta(usuario) {
   contador?.classList.add("hidden");
   enlacePremium?.classList.add("hidden");
 
-  // Usuario normal: insignia, contador y acceso a Premium.
+  // Usuario normal: insignia y acceso a Premium.
   if (esUsuarioNormal) {
     if (badge) {
       badge.textContent = "Plan normal";
@@ -128,27 +142,31 @@ function actualizarIndicadoresCuenta(usuario) {
       badge.classList.add("normal");
       badge.classList.remove("premium");
     }
-
-    if (contador) {
-      const limite = Number(usuario.limite_diario ?? LIMITE_BUSQUEDAS_NORMAL);
-      const usadas = Number(usuario.busquedas_hoy || 0);
-      const restantes = Math.max(0, limite - usadas);
-
-      contador.textContent = `${restantes} de ${limite} búsquedas restantes`;
-      contador.classList.remove("hidden");
-    }
-
     enlacePremium?.classList.remove("hidden");
   }
 
-  // Premium: solamente insignia, sin contador.
-  if (esPremium) {
-    if (badge) {
-      badge.textContent = "Premium";
-      badge.classList.remove("hidden");
-      badge.classList.add("premium");
-      badge.classList.remove("normal");
-    }
+  // Premium: insignia.
+  if (esPremium && badge) {
+    badge.textContent = "Premium";
+    badge.classList.remove("hidden");
+    badge.classList.add("premium");
+    badge.classList.remove("normal");
+  }
+
+  // Contador unificado "Te quedan X carritos y X búsquedas hoy" (límites según el plan).
+  if ((esUsuarioNormal || esPremium) && contador && window.PicksyLimites) {
+    const limites = PicksyLimites.leerLimites(usuario, carritosUsados);
+    const texto = PicksyLimites.textoResumen(limites);
+    const sinBusquedas = PicksyLimites.mensajeBusquedasAgotadas(limites);
+    const sinCarritos = PicksyLimites.mensajeCarritosAgotados(limites);
+
+    contador.textContent = texto;
+    contador.title = [sinBusquedas, sinCarritos].filter(Boolean).join(" ");
+    contador.classList.toggle("agotado", Boolean(sinBusquedas || sinCarritos));
+    contador.classList.toggle("hidden", !texto);
+
+    // Si ya no quedan búsquedas, se avisa de forma visible sin esperar a que falle una búsqueda.
+    if (sinBusquedas) mostrarAvisoPremium(sinBusquedas);
   }
 }
 
@@ -164,6 +182,8 @@ async function actualizarContadorBusquedas() {
     if (usuario) {
       actualizarIndicadoresCuenta(usuario);
     }
+
+    cargarCarritosUsados();
 
   } catch (error) {
 
@@ -243,12 +263,28 @@ function tarjetaProducto(opcion, esMejor) {
 }
 
 function ordenar(lista) {
-  const orden = $("#sortSelect")?.value || "recommended";
   const copia = [...lista];
-  if (orden === "low") copia.sort((a, b) => a.total - b.total);
-  if (orden === "high") copia.sort((a, b) => b.total - a.total);
-  return copia; // "recommended" conserva el orden del backend (de menor a mayor total)
+  if (ordenActual === "low") copia.sort((a, b) => a.total - b.total);
+  if (ordenActual === "high") copia.sort((a, b) => b.total - a.total);
+  return copia; // "recommended" conserva el orden original del backend.
 }
+
+function actualizarBotonesOrden() {
+  document.querySelectorAll("[data-sort]").forEach((boton) => {
+    const seleccionado = boton.dataset.sort === ordenActual;
+    boton.classList.toggle("active", seleccionado);
+    boton.setAttribute("aria-pressed", String(seleccionado));
+  });
+}
+
+document.querySelectorAll("[data-sort]").forEach((boton) => {
+  boton.addEventListener("click", () => {
+    ordenActual = boton.dataset.sort;
+    paginaActual = 1;
+    actualizarBotonesOrden();
+    if (ultimosResultados) mostrarResultados();
+  });
+});
 
 function renderPagination(totalPaginas) {
   const pagination = $("#pagination");
@@ -440,6 +476,8 @@ async function buscarEnBackend(producto, presupuesto) {
   const numero = ++numeroBusqueda;
 
   paginaActual = 1;
+  ordenActual = "recommended";
+  actualizarBotonesOrden();
 
   const boton = $("#searchForm button[type='submit']");
 
@@ -496,11 +534,11 @@ async function buscarEnBackend(producto, presupuesto) {
       mostrarEstado("");
 
       // El mensaje viene directamente del backend.
+      // (api.js ya no inventa un texto de "búsquedas" para cualquier 429: el fallback vive aquí).
       const mensaje =
         error.datos?.error?.mensaje ||
-        error.datos?.detail ||
-        error.message ||
-        "Has alcanzado el límite de búsquedas de hoy.";
+        (typeof error.datos?.detail === "string" ? error.datos.detail : "") ||
+        "Llegaste al límite de búsquedas de hoy. Vuelve mañana o hazte Premium para seguir buscando.";
 
       mostrarAvisoPremium(mensaje);
 
@@ -694,16 +732,6 @@ document.querySelectorAll(".category-pill").forEach((button) => {
   });
 });
 
-$("#sortSelect")?.addEventListener("change", () => {
-  // CAMBIO (backend): con resultados reales se reordenan sin volver a consultar al backend.
-  if (!ultimosResultados) {
-    showToast("El ordenamiento estará disponible cuando haya productos.");
-    return;
-  }
-  paginaActual = 1;
-  mostrarResultados();
-});
-
 $("#clearHistory")?.addEventListener("click", async () => {
   // CAMBIO (backend): con sesión también se borra en el servidor.
   if (haySesion()) {
@@ -837,6 +865,7 @@ async function cargarSesion() {
 
     // Indicadores de membresía y búsquedas.
     actualizarIndicadoresCuenta(usuario);
+    cargarCarritosUsados();
 
     // Mostrar las opciones según el rol recibido desde /auth/me.
     const rol = usuario.rol;

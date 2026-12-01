@@ -5,9 +5,11 @@ CAMBIO (pagos): módulo nuevo. Picksy NO vende los productos que compara; lo ún
 como una membresía. Por eso aquí se paga un PLAN DE MEMBRESÍA (mensual, semestral o anual), no un carrito.
 
 IMPORTANTE - MODO DEMOSTRACIÓN: todavía no hay una pasarela de pagos real conectada (Wompi, PayU, Mercado Pago...).
-El pago es SIMULADO: se registra, la membresía se activa y se envían los correos, pero NO se cobra dinero. Lo que quedará igual
-cuando se conecte una pasarela: los planes, los estados del pago, la fecha de vencimiento y los correos. Por seguridad
-NUNCA se guarda el número de la tarjeta ni el CVV, solo la marca y los últimos 4 dígitos.
+El pago es SIMULADO por pasarela_simulada.py: se registra, la membresía se activa y se envían los correos, pero NO se cobra
+dinero. Según la tarjeta de prueba el pago se aprueba o se RECHAZA (0002, 9995, 0069, 0127, 0119: ver ese archivo).
+Lo que quedará igual cuando se conecte una pasarela: los planes, los estados del pago, la fecha de vencimiento y los correos.
+CAMBIO (pagos cifrados): NUNCA se guarda ni se recibe el número de la tarjeta ni el CVV. Del método de pago se guarda un
+token opaco y los últimos 4 dígitos y el banco CIFRADOS (cifrado.py); cada pago aprobado o rechazado queda firmado (HMAC).
 
 Flujo en el frontend (pago.html):
     1. GET  /pagos/planes y /pagos/membresia   -> planes y estado de la membresía del usuario
@@ -26,20 +28,25 @@ Endpoints (todos exigen sesión y solo ven lo del propio usuario):
     POST   /pagos                          inicia un pago (plan, metodo_id)
     GET    /pagos                          historial de pagos
     GET    /pagos/{id}                     un pago
-    POST   /pagos/{id}/confirmar           confirma (simulado)
+    POST   /pagos/{id}/confirmar           confirma (simulado). Si la tarjeta de prueba se rechaza: 402 y el pago queda 'rechazado'
     POST   /pagos/{id}/cancelar            cancela un pago pendiente
 """
 import secrets
+from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Literal, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import text
 
+import cifrado
 import correos
+import errores
 import limitador
+import pasarela_simulada
 from auth import usuario_actual
 from database import engine
 
@@ -125,19 +132,31 @@ def _metodo_json(m) -> dict:
     }
 
 
+COLUMNAS_METODO = "id, tipo, alias, marca, ultimos4, banco, predeterminado, token, datos_cifrados"
+
+
+def _leer_metodo(fila):
+    """Fila de la base -> método con ultimos4 y banco ya descifrados. Las filas viejas (antes del cifrado) traen esos
+    datos en claro: se leen igual y migrar_cifrado_pagos.py las cifra una sola vez."""
+    d = dict(fila._mapping)
+    if d.get("datos_cifrados"):
+        secretos = cifrado.descifrar_datos(d["datos_cifrados"])
+        d["ultimos4"], d["banco"] = secretos.get("ultimos4"), secretos.get("banco")
+    return SimpleNamespace(**d)
+
+
 def _metodo_propio(conn, metodo_id: int, usuario_id: int):
     fila = conn.execute(
-        text("""SELECT id, tipo, alias, marca, ultimos4, banco, predeterminado
-                FROM metodos_pago WHERE id = :id AND usuario_id = :u"""),
+        text(f"SELECT {COLUMNAS_METODO} FROM metodos_pago WHERE id = :id AND usuario_id = :u"),
         {"id": metodo_id, "u": usuario_id},
     ).first()
     if fila is None:
         raise HTTPException(status_code=404, detail="Ese método de pago no existe")
-    return fila
+    return _leer_metodo(fila)
 
 
 COLUMNAS_PAGO = ("id, referencia, plan, meses, valor, metodo_descripcion, estado, creado_en, expira_en, pagado_en, "
-                 "membresia_hasta")
+                 "membresia_hasta, codigo_autorizacion, motivo_rechazo")
 
 
 def _pago_propio(conn, pago_id: int, usuario_id: int, bloquear: bool = False):
@@ -166,6 +185,8 @@ def _pago_json(p) -> dict:
         "creado_en": p.creado_en.isoformat(), "expira_en": p.expira_en.isoformat(),
         "pagado_en": p.pagado_en.isoformat() if p.pagado_en else None,
         "membresia_hasta": p.membresia_hasta.isoformat() if p.membresia_hasta else None,
+        "autorizacion": p.codigo_autorizacion,   # código de la pasarela (solo si fue aprobado)
+        "motivo": p.motivo_rechazo,               # por qué se rechazó (solo si fue rechazado)
         "simulado": True,   # modo demostración: no se cobra dinero real (ver el comienzo de este archivo)
     }
 
@@ -206,11 +227,11 @@ def membresia(usuario=Depends(usuario_actual)):
 def listar_metodos(usuario=Depends(usuario_actual)):
     with engine.connect() as conn:
         filas = conn.execute(
-            text("""SELECT id, tipo, alias, marca, ultimos4, banco, predeterminado
-                    FROM metodos_pago WHERE usuario_id = :u ORDER BY predeterminado DESC, id"""),
+            text(f"""SELECT {COLUMNAS_METODO}
+                     FROM metodos_pago WHERE usuario_id = :u ORDER BY predeterminado DESC, id"""),
             {"u": usuario["id"]},
         ).all()
-    return [_metodo_json(m) for m in filas]
+    return [_metodo_json(_leer_metodo(m)) for m in filas]
 
 
 @router.post("/metodos", status_code=201)
@@ -224,14 +245,17 @@ def agregar_metodo(datos: MetodoEntrada, usuario=Depends(usuario_actual)):
         predeterminado = datos.predeterminado or cantidad == 0   # el primero siempre queda como predeterminado
         if predeterminado:
             conn.execute(text("UPDATE metodos_pago SET predeterminado = FALSE WHERE usuario_id = :u"), {"u": usuario["id"]})
+        # CAMBIO (pagos cifrados): últimos 4 dígitos y banco se guardan CIFRADOS; la fila queda con un token opaco.
         nuevo = conn.execute(
-            text("""INSERT INTO metodos_pago (usuario_id, tipo, alias, marca, ultimos4, banco, predeterminado)
-                    VALUES (:u, :tipo, :alias, :marca, :u4, :banco, :pre)
-                    RETURNING id, tipo, alias, marca, ultimos4, banco, predeterminado"""),
-            {"u": usuario["id"], "tipo": datos.tipo, "alias": datos.alias, "marca": datos.marca,
-             "u4": datos.ultimos4, "banco": datos.banco, "pre": predeterminado},
-        ).first()
-    return _metodo_json(nuevo)
+            text("""INSERT INTO metodos_pago (usuario_id, tipo, alias, marca, ultimos4, banco, predeterminado, token, datos_cifrados)
+                    VALUES (:u, :tipo, :alias, :marca, NULL, NULL, :pre, :tok, :cif)
+                    RETURNING id"""),
+            {"u": usuario["id"], "tipo": datos.tipo, "alias": datos.alias, "marca": datos.marca, "pre": predeterminado,
+             "tok": pasarela_simulada.nuevo_token(),
+             "cif": cifrado.cifrar_datos({"ultimos4": datos.ultimos4, "banco": datos.banco})},
+        ).scalar()
+    return _metodo_json(SimpleNamespace(id=nuevo, tipo=datos.tipo, alias=datos.alias, marca=datos.marca,
+                                        ultimos4=datos.ultimos4, banco=datos.banco, predeterminado=predeterminado))
 
 
 @router.delete("/metodos/{metodo_id}", status_code=204)
@@ -296,34 +320,59 @@ def ver_pago(pago_id: int, usuario=Depends(usuario_actual)):
 
 @router.post("/{pago_id}/confirmar")
 def confirmar(pago_id: int, tareas: BackgroundTasks, usuario=Depends(usuario_actual)):
+    rechazo = None    # el error 402 se lanza DESPUÉS de cerrar el bloque, para que el estado 'rechazado' quede guardado
     with engine.begin() as conn:
         p = _pago_propio(conn, pago_id, usuario["id"], bloquear=True)
         if p.estado == "pagado":
             raise HTTPException(status_code=409, detail="Este pago ya fue confirmado")
         if p.estado == "cancelado":
             raise HTTPException(status_code=409, detail="Este pago fue cancelado. Inicia uno nuevo.")
+        if p.estado == "rechazado":
+            raise HTTPException(status_code=409, detail="Este pago fue rechazado. Inicia uno nuevo con otro método de pago.")
         if _estado(p) == "vencido":
             raise HTTPException(status_code=409, detail="El pago venció. Inicia uno nuevo.")
-        if conn.execute(text("SELECT metodo_id FROM pagos_membresia WHERE id = :id"), {"id": p.id}).scalar() is None:
+        metodo_id = conn.execute(text("SELECT metodo_id FROM pagos_membresia WHERE id = :id"), {"id": p.id}).scalar()
+        if metodo_id is None:
             raise HTTPException(status_code=409, detail="El método de pago ya no existe. Inicia un pago nuevo.")
-        # MODO DEMOSTRACIÓN: aquí se llamaría a la pasarela de pagos. Por ahora el pago siempre se aprueba.
+        metodo = _metodo_propio(conn, metodo_id, usuario["id"])
 
-        # Se activa la membresía. Si todavía tenía días, el plan nuevo se SUMA a lo que le queda.
-        vence = conn.execute(
-            text("""INSERT INTO membresias (usuario_id, plan, inicia_en, vence_en)
-                    VALUES (:u, :plan, NOW(), NOW() + make_interval(months => :m))
-                    ON CONFLICT (usuario_id) DO UPDATE SET
-                        plan = EXCLUDED.plan,
-                        inicia_en = CASE WHEN membresias.vence_en > NOW() THEN membresias.inicia_en ELSE NOW() END,
-                        vence_en = GREATEST(membresias.vence_en, NOW()) + make_interval(months => :m)
-                    RETURNING vence_en"""),
-            {"u": usuario["id"], "plan": p.plan, "m": p.meses},
-        ).scalar()
-        fila = conn.execute(
-            text(f"""UPDATE pagos_membresia SET estado = 'pagado', pagado_en = NOW(), membresia_hasta = :v
-                     WHERE id = :id RETURNING {COLUMNAS_PAGO}"""),
-            {"id": p.id, "v": vence},
-        ).first()
+        # MODO DEMOSTRACIÓN: aquí se llamaría a la pasarela de pagos real. La simulada aprueba o rechaza según la tarjeta de prueba.
+        resultado = pasarela_simulada.cobrar(metodo.tipo, metodo.ultimos4, p.valor, p.referencia)
+        if not resultado.aprobado:
+            fila = conn.execute(
+                text(f"""UPDATE pagos_membresia SET estado = 'rechazado', motivo_rechazo = :mo, firma = :f
+                         WHERE id = :id RETURNING {COLUMNAS_PAGO}"""),
+                {"id": p.id, "mo": resultado.motivo, "f": cifrado.firmar(p.referencia, usuario["id"], p.valor, "rechazado", resultado.codigo_motivo)},
+            ).first()
+            rechazo = (resultado.motivo, fila)
+        else:
+            # Se activa la membresía. Si todavía tenía días, el plan nuevo se SUMA a lo que le queda.
+            vence = conn.execute(
+                text("""INSERT INTO membresias (usuario_id, plan, inicia_en, vence_en)
+                        VALUES (:u, :plan, NOW(), NOW() + make_interval(months => :m))
+                        ON CONFLICT (usuario_id) DO UPDATE SET
+                            plan = EXCLUDED.plan,
+                            inicia_en = CASE WHEN membresias.vence_en > NOW() THEN membresias.inicia_en ELSE NOW() END,
+                            vence_en = GREATEST(membresias.vence_en, NOW()) + make_interval(months => :m)
+                        RETURNING vence_en"""),
+                {"u": usuario["id"], "plan": p.plan, "m": p.meses},
+            ).scalar()
+            fila = conn.execute(
+                text(f"""UPDATE pagos_membresia SET estado = 'pagado', pagado_en = NOW(), membresia_hasta = :v,
+                                codigo_autorizacion = :a, firma = :f
+                         WHERE id = :id RETURNING {COLUMNAS_PAGO}"""),
+                {"id": p.id, "v": vence, "a": resultado.codigo_autorizacion,
+                 "f": cifrado.firmar(p.referencia, usuario["id"], p.valor, "pagado", resultado.codigo_autorizacion)},
+            ).first()
+
+    if rechazo:
+        motivo, fila = rechazo
+        tareas.add_task(correos.pago_rechazado, usuario["correo"], _pago_para_correo(fila))
+        # 402 = pago requerido: el frontend lo muestra como "pago rechazado". El cuerpo trae el estado y el motivo.
+        # Se responde con JSONResponse (y no con HTTPException) para que el correo de "no aprobado" sí se envíe.
+        cuerpo = errores._cuerpo(402, motivo)
+        cuerpo.update({"estado": "rechazado", "motivo": motivo, "referencia": fila.referencia, "id": fila.id})
+        return JSONResponse(cuerpo, status_code=402, background=tareas)
     tareas.add_task(correos.pago_confirmado, usuario["correo"], _pago_para_correo(fila))
     return {**_pago_json(fila), "mensaje": "Pago confirmado. Tu membresía está activa. Te enviamos el comprobante por correo."}
 

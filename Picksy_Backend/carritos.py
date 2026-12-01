@@ -27,13 +27,15 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import text
 
+import config
 from auth import usuario_actual
 from database import engine
+from roles import ROLES_PERSONAL, es_premium, limite_carritos
 
 router = APIRouter(prefix="/carritos", tags=["Carritos y mochila"])
 
 MAX_ITEMS = 50          # productos por carrito (la mochila calcula sobre ellos)
-MAX_CARRITOS = 30       # carritos por usuario
+# CAMBIO (planes y límites): los carritos por usuario dependen del plan (5 normal, 50 premium): ver roles.limite_carritos()
 PRESUPUESTO_MAXIMO = 1_000_000_000
 CENTAVO = Decimal("0.01")
 
@@ -176,9 +178,17 @@ def mochila(items: list[tuple[int, int, int]], capacidad: int) -> set[int]:
 @router.post("", status_code=201)
 def crear(datos: CarritoEntrada, usuario=Depends(usuario_actual)):
     with engine.begin() as conn:
+        # Se bloquea la fila del usuario para que dos solicitudes a la vez no pasen del tope de su plan.
+        conn.execute(text("SELECT id FROM usuarios WHERE id = :u FOR UPDATE"), {"u": usuario["id"]})
         cuantos = conn.execute(text("SELECT count(*) FROM carritos WHERE usuario_id = :u"), {"u": usuario["id"]}).scalar()
-        if cuantos >= MAX_CARRITOS:
-            raise HTTPException(status_code=409, detail=f"Llegaste al máximo de {MAX_CARRITOS} carritos. Elimina alguno.")
+        tope = limite_carritos(conn, usuario)
+        if cuantos >= tope:
+            consejo = (f"Con Premium puedes tener hasta {config.CARRITOS_PREMIUM}."
+                       if not es_premium(conn, usuario) and usuario["rol"] not in ROLES_PERSONAL else "")
+            raise HTTPException(
+                status_code=409,
+                detail=f"Llegaste al máximo de {tope} carritos de tu plan. Elimina alguno. {consejo}".strip(),
+            )
         nuevo = conn.execute(
             text("""INSERT INTO carritos (usuario_id, nombre, presupuesto) VALUES (:u, :n, :p)
                     RETURNING id, nombre, presupuesto, total, creado_en, optimizado_en"""),

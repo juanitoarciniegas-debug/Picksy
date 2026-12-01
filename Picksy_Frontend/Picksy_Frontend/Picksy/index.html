@@ -8,9 +8,7 @@
   <title>Picksy | Compra mejor, ahorra más</title>
   <link rel="stylesheet" href="css/styles.css">
   <!-- CAMBIO (login obligatorio): sin sesión guardada, esta página manda al login antes de mostrarse. -->
-  <script>
-    try { if (!localStorage.getItem("picksy_token") && !sessionStorage.getItem("picksy_token")) location.replace("login.html"); } catch (e) { }
-  </script>
+  <script src="js/guardia.js"></script>
   <!-- CAMBIO (backend): estilos de las tarjetas con imagen y de los mensajes de la búsqueda -->
   <link rel="stylesheet" href="css/busqueda.css">
   <!-- CAMBIO (backend): estilos de las ventanas «+ Carrito» y «Precio» -->
@@ -18,6 +16,7 @@
   <!-- CAMBIO (backend): api.js (conexión con el backend) debe cargarse ANTES de app.js -->
   <script src="js/api.js" defer></script>
   <script src="js/compras-ui.js" defer></script>
+  <script src="js/limites.js" defer></script>
   <script src="js/app.js" defer></script>
 </head>
 
@@ -138,17 +137,14 @@
           <h2 id="resultsTitle">Productos destacados</h2>
           <p class="muted" id="resultsSubtitle">Una selección para ayudarte a elegir mejor.</p>
         </div>
-        <!--
-        Los filtros se han convertido en comentarios, para una futura implementacion
-
-        <label class="sort-control">Ordenar por
-          <select id="sortSelect">
-            <option value="recommended">Recomendados</option>
-            <option value="low">Menor precio</option>
-            <option value="high">Mayor precio</option>
-          </select>
-        </label>
-        -->
+        <div class="sort-actions" role="group" aria-label="Ordenar resultados por precio">
+          <button class="sort-button" id="sortLow" type="button" data-sort="low" aria-pressed="false">
+            Menor a mayor precio ↑
+          </button>
+          <button class="sort-button" id="sortHigh" type="button" data-sort="high" aria-pressed="false">
+            Mayor a menor precio ↓
+          </button>
+        </div>
       </div>
       <!--
       <div class="category-row" aria-label="Categorías">

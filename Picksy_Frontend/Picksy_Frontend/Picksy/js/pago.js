@@ -4,7 +4,9 @@
 // Flujo: 1. plan  2. método de pago  3. "Continuar al pago" -> el backend crea el pago y envía el correo
 //        4. "Confirmar y pagar" -> la membresía queda activa (y llega el comprobante por correo).
 //
-// MODO DEMOSTRACIÓN: el pago es simulado. Nunca se pide ni se envía el número de la tarjeta, solo la marca y los últimos 4 dígitos.
+// MODO SIMULACIÓN: el pago es simulado y se usan tarjetas de PRUEBA. El número completo y el CVV se validan solo en el navegador
+// (formato, Luhn, vencimiento) y NUNCA se envían ni se guardan: al backend solo viaja la marca y los últimos 4 dígitos.
+// Pantallas: cargando, aprobado (vistaExito) y rechazado (vistaRechazado).
 // Todo texto que viene del servidor se inserta con textContent (nunca como HTML).
 
 const $ = (s) => document.querySelector(s);
@@ -17,7 +19,17 @@ const TIPOS = [
   ["nequi", "Nequi"],
 ];
 const MARCAS = ["Visa", "Mastercard", "American Express", "Otra"];
-const ESTADOS = { pendiente: "Pendiente", pagado: "Pagado", cancelado: "Cancelado", vencido: "Vencido" };
+const ESTADOS = { pendiente: "Pendiente", pagado: "Pagado", rechazado: "Rechazado", cancelado: "Cancelado", vencido: "Vencido" };
+
+// Tarjetas de prueba conocidas (no son tarjetas reales). Cualquier otro número genera una advertencia.
+const TARJETAS_DE_PRUEBA = [
+  "4242424242424242", "4111111111111111", "4000000000000002", "4000000000009995",
+  "5555555555554444", "5105105105105100", "378282246310005",
+];
+
+// Respuestas HTTP con las que el backend indica que el pago no se aprobó (a confirmar con backend).
+// 5xx y errores de red NO cuentan como rechazo: se muestran como error y se puede reintentar.
+const ESTADOS_HTTP_RECHAZO = [400, 402, 409, 410, 422];
 
 const estado = { planes: [], metodos: [], metodoId: null, plan: "anual", pago: null };
 
@@ -49,7 +61,7 @@ function aviso(texto) {
 }
 
 function mostrar(vista) {
-  for (const id of ["vistaCheckout", "vistaConfirmar", "vistaExito"]) {
+  for (const id of ["vistaCheckout", "vistaCargando", "vistaConfirmar", "vistaExito", "vistaRechazado"]) {
     $("#" + id).hidden = id !== vista;
   }
 }
@@ -78,6 +90,67 @@ async function intentar(accion, boton) {
   }
 }
 
+// ---------- validación de tarjeta (solo en el navegador) ----------
+const soloDigitos = (v) => String(v || "").replace(/\D/g, "");
+
+function detectarMarca(numero) {
+  if (/^4/.test(numero)) return "Visa";
+  if (/^(5[1-5]|2(2[2-9]|[3-6]\d|7[01]|720))/.test(numero)) return "Mastercard";
+  if (/^3[47]/.test(numero)) return "American Express";
+  return "Otra";
+}
+
+function pasaLuhn(numero) {
+  let suma = 0;
+  let doble = false;
+  for (let i = numero.length - 1; i >= 0; i--) {
+    let d = Number(numero[i]);
+    if (doble) { d *= 2; if (d > 9) d -= 9; }
+    suma += d;
+    doble = !doble;
+  }
+  return suma % 10 === 0;
+}
+
+function formatearNumero(numero) {
+  const n = soloDigitos(numero).slice(0, 19);
+  if (/^3[47]/.test(n)) {                       // American Express: 4-6-5
+    return [n.slice(0, 4), n.slice(4, 10), n.slice(10, 15)].filter(Boolean).join(" ");
+  }
+  return n.replace(/(.{4})/g, "$1 ").trim();
+}
+
+function formatearVence(valor) {
+  const n = soloDigitos(valor).slice(0, 4);
+  return n.length > 2 ? `${n.slice(0, 2)}/${n.slice(2)}` : n;
+}
+
+// Devuelve "" si todo está bien, o el mensaje del primer problema.
+function validarTarjeta({ numero, vence, cvv }, ahora = new Date()) {
+  const n = soloDigitos(numero);
+  const marcaDetectada = detectarMarca(n);
+  const largoValido = marcaDetectada === "American Express" ? n.length === 15
+    : marcaDetectada === "Otra" ? n.length >= 13 && n.length <= 19
+      : n.length === 16;
+  if (!n) return "Escribe el número de la tarjeta de prueba.";
+  if (!largoValido || !pasaLuhn(n)) return "El número de la tarjeta no es válido.";
+
+  const m = /^(\d{2})\/(\d{2})$/.exec(vence || "");
+  if (!m) return "Escribe el vencimiento con el formato MM/AA.";
+  const mes = Number(m[1]);
+  const anio = 2000 + Number(m[2]);
+  if (mes < 1 || mes > 12) return "El mes de vencimiento debe estar entre 01 y 12.";
+  const finDeMes = new Date(anio, mes, 0, 23, 59, 59);   // último día del mes de vencimiento
+  if (finDeMes < ahora) return "La tarjeta está vencida.";
+  if (anio > ahora.getFullYear() + 20) return "El año de vencimiento no es válido.";
+
+  const largoCvv = marcaDetectada === "American Express" ? 4 : 3;
+  if (soloDigitos(cvv).length !== largoCvv || soloDigitos(cvv) !== String(cvv)) {
+    return `El CVV debe tener ${largoCvv} dígitos.`;
+  }
+  return "";
+}
+
 // ---------- formulario para agregar un método de pago ----------
 // Nunca hay un campo para el número completo: solo los últimos 4 dígitos.
 function formularioMetodo(contenedor, alGuardar) {
@@ -86,50 +159,92 @@ function formularioMetodo(contenedor, alGuardar) {
 
   const tipo = el("select", { id: "metodoTipo" }, ...TIPOS.map(([v, t]) => el("option", { value: v, text: t })));
   const marca = el("select", { id: "metodoMarca" }, ...MARCAS.map((m) => el("option", { value: m, text: m })));
-  const ultimos4 = el("input", { id: "metodoUltimos4", type: "text", inputmode: "numeric", maxlength: "4", pattern: "[0-9]{4}", placeholder: "4242", autocomplete: "off" });
+  const numero = el("input", { id: "metodoNumero", type: "text", inputmode: "numeric", maxlength: "23", placeholder: "4242 4242 4242 4242", autocomplete: "off" });
+  const vence = el("input", { id: "metodoVence", type: "text", inputmode: "numeric", maxlength: "5", placeholder: "MM/AA", autocomplete: "off" });
+  const cvv = el("input", { id: "metodoCvv", type: "password", inputmode: "numeric", maxlength: "4", placeholder: "123", autocomplete: "off" });
+  const ultimos4 = el("input", { id: "metodoUltimos4", type: "text", inputmode: "numeric", maxlength: "4", pattern: "[0-9]{4}", placeholder: "3001", autocomplete: "off" });
   const banco = el("input", { id: "metodoBanco", type: "text", maxlength: "60", placeholder: "Bancolombia" });
   const alias = el("input", { id: "metodoAlias", type: "text", maxlength: "50", placeholder: "Mi tarjeta personal", required: "" });
   const pred = el("input", { id: "metodoPred", type: "checkbox" });
-  const etiquetaUltimos4 = el("label", { for: "metodoUltimos4", text: "Últimos 4 dígitos de la tarjeta" });
   const campo = (etiqueta, input, extra = "") => el("div", { class: "form-vertical " + extra }, etiqueta, input);
+
+  const cNumero = campo(el("label", { for: "metodoNumero", text: "Número de la tarjeta de prueba" }), numero);
   const cMarca = campo(el("label", { for: "metodoMarca", text: "Marca" }), marca);
-  const cUltimos = el("div", { class: "form-vertical" }, etiquetaUltimos4, ultimos4);
+  const cVence = campo(el("label", { for: "metodoVence", text: "Vencimiento" }), vence);
+  const cCvv = campo(el("label", { for: "metodoCvv", text: "CVV" }), cvv);
+  const filaVenceCvv = el("div", { class: "fila-2" }, cVence, cCvv);
+  const etiquetaUltimos4 = el("label", { for: "metodoUltimos4", text: "Últimos 4 dígitos del celular Nequi" });
+  const cUltimos = campo(etiquetaUltimos4, ultimos4);
   const cBanco = campo(el("label", { for: "metodoBanco", text: "Banco" }), banco, "campo-oculto");
+  const notaPrueba = el("p", { class: "nota-prueba", role: "status", "aria-live": "polite" });
   const error = el("p", { class: "dialogo-error", role: "alert" });
 
   const guardar = el("button", { type: "submit", class: "button button-primary button-mini", text: "Guardar método" });
   const cancelar = el("button", { type: "button", class: "button button-secondary button-mini", text: "Cancelar" });
 
-  const form = el("form", { class: "metodo-form form-vertical", id: "formMetodo", hidden: "", novalidate: "" },
+  const form = el("form", { class: "metodo-form form-vertical", id: "formMetodo", hidden: "", novalidate: "", autocomplete: "off" },
     campo(el("label", { for: "metodoTipo", text: "Tipo" }), tipo),
-    el("div", { class: "fila-2" }, cMarca, cUltimos),
-    cBanco,
+    cNumero, cMarca, filaVenceCvv, notaPrueba, cUltimos, cBanco,
     campo(el("label", { for: "metodoAlias", text: "Nombre para reconocerlo" }), alias),
     el("label", { class: "codigos-confirmar" }, pred, document.createTextNode(" Usar como método predeterminado")),
-    el("p", { class: "nota", text: "No pedimos el número completo de la tarjeta ni el código de seguridad (CVV)." }),
+    el("p", { class: "nota", text: "Modo simulación: usa tarjetas de prueba. El número completo y el CVV solo se revisan en tu navegador; no se envían ni se guardan." }),
     error,
     el("div", { class: "acciones" }, guardar, cancelar));
 
+  const esTarjeta = () => tipo.value === "tarjeta_credito" || tipo.value === "tarjeta_debito";
+
   function ajustar() {
     const t = tipo.value;
-    cMarca.classList.toggle("campo-oculto", t === "pse" || t === "nequi");
-    cUltimos.classList.toggle("campo-oculto", t === "pse");
+    const tarjeta = esTarjeta();
+    cNumero.classList.toggle("campo-oculto", !tarjeta);
+    cMarca.classList.toggle("campo-oculto", !tarjeta);
+    filaVenceCvv.classList.toggle("campo-oculto", !tarjeta);
+    notaPrueba.classList.toggle("campo-oculto", !tarjeta);
+    cUltimos.classList.toggle("campo-oculto", t !== "nequi");
     cBanco.classList.toggle("campo-oculto", t !== "pse");
-    etiquetaUltimos4.textContent = t === "nequi" ? "Últimos 4 dígitos del celular Nequi" : "Últimos 4 dígitos de la tarjeta";
   }
   tipo.addEventListener("change", ajustar);
   ajustar();
 
+  // Formato en vivo, marca automática y advertencia si no parece una tarjeta de prueba.
+  numero.addEventListener("input", () => {
+    numero.value = formatearNumero(numero.value);
+    const n = soloDigitos(numero.value);
+    marca.value = detectarMarca(n);
+    const completo = n.length >= 15 && pasaLuhn(n);
+    notaPrueba.textContent = completo && !TARJETAS_DE_PRUEBA.includes(n)
+      ? "Este número no parece una tarjeta de prueba. No escribas tu tarjeta real: usa 4242 4242 4242 4242."
+      : "";
+  });
+  vence.addEventListener("input", () => { vence.value = formatearVence(vence.value); });
+  cvv.addEventListener("input", () => { cvv.value = soloDigitos(cvv.value).slice(0, 4); });
+  ultimos4.addEventListener("input", () => { ultimos4.value = soloDigitos(ultimos4.value).slice(0, 4); });
+
+  function limpiarDatosSensibles() {
+    numero.value = ""; vence.value = ""; cvv.value = ""; notaPrueba.textContent = "";
+  }
+
   abrir.addEventListener("click", () => { form.hidden = false; abrir.hidden = true; alias.focus(); });
-  cancelar.addEventListener("click", () => { form.hidden = true; abrir.hidden = false; error.textContent = ""; form.reset(); ajustar(); });
+  cancelar.addEventListener("click", () => {
+    form.hidden = true; abrir.hidden = false; error.textContent = "";
+    form.reset(); limpiarDatosSensibles(); ajustar();
+  });
 
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     error.textContent = "";
     const t = tipo.value;
     const metodo = { tipo: t, alias: alias.value.trim(), predeterminado: pred.checked };
-    if (t === "tarjeta_credito" || t === "tarjeta_debito") metodo.marca = marca.value;
-    if (t !== "pse") {
+
+    if (esTarjeta()) {
+      const problema = validarTarjeta({ numero: numero.value, vence: vence.value, cvv: cvv.value });
+      if (problema) { error.textContent = problema; return; }
+      const n = soloDigitos(numero.value);
+      // Solo estos dos datos salen del navegador: la marca y los últimos 4 dígitos.
+      metodo.marca = detectarMarca(n);
+      metodo.ultimos4 = n.slice(-4);
+    }
+    if (t === "nequi") {
       if (!/^\d{4}$/.test(ultimos4.value.trim())) { error.textContent = "Escribe solo los 4 últimos dígitos."; return; }
       metodo.ultimos4 = ultimos4.value.trim();
     }
@@ -146,6 +261,7 @@ function formularioMetodo(contenedor, alGuardar) {
     } catch (err) {
       error.textContent = err.message;
     } finally {
+      limpiarDatosSensibles();   // el número y el CVV no se conservan en pantalla
       guardar.disabled = false;
     }
   });
@@ -278,11 +394,46 @@ function pintarHistorial(pagos) {
   }
 }
 
+const esperar = (ms) => new Promise((r) => window.setTimeout(r, ms));
+
+// Muestra la pantalla de carga al menos un instante, para que no parpadee si el servidor responde muy rápido.
+async function conCarga(promesa, ms = 700) {
+  const pausa = esperar(ms);
+  try {
+    const resultado = await promesa;
+    await pausa;
+    return resultado;
+  } catch (error) {
+    await pausa;
+    throw error;
+  }
+}
+
+function mostrarCargando(titulo, texto) {
+  mostrar("vistaCargando");
+  $("#tituloPagos").textContent = "Procesando pago";
+  $("#cargandoTitulo").textContent = titulo;
+  $("#cargandoTexto").textContent = texto;
+  mensaje("");
+}
+
+function esRechazo(error) {
+  return ESTADOS_HTTP_RECHAZO.includes(error?.estado) || error?.datos?.estado === "rechazado";
+}
+
 async function continuar() {
-  const boton = $("#botonContinuar");
-  const pago = await intentar(() => PicksyAPI.iniciarPago(estado.plan, estado.metodoId), boton);
-  if (!pago) return;
+  mostrarCargando("Creando tu pago…", "Estamos preparando el resumen. No cierres esta página.");
+  let pago;
+  try {
+    pago = await conCarga(PicksyAPI.iniciarPago(estado.plan, estado.metodoId));
+  } catch (error) {
+    mostrar("vistaCheckout");                 // el checkout sigue armado: se vuelve a él con el error a la vista
+    $("#tituloPagos").textContent = "Membresía de Picksy";
+    mensaje(error.message, true);
+    return;
+  }
   estado.pago = pago;
+  if (pago.estado === "rechazado") { vistaRechazado(pago.motivo || pago.mensaje); return; }
   vistaConfirmar();
 }
 
@@ -302,9 +453,19 @@ function vistaConfirmar() {
 }
 
 async function confirmar() {
-  const boton = $("#botonConfirmarPago");
-  const pago = await intentar(() => PicksyAPI.confirmarPago(estado.pago.id), boton);
-  if (!pago) return;
+  mostrarCargando("Procesando tu pago…", "Esto toma unos segundos. No cierres ni recargues esta página.");
+  let pago;
+  try {
+    pago = await conCarga(PicksyAPI.confirmarPago(estado.pago.id));
+  } catch (error) {
+    if (esRechazo(error)) { vistaRechazado(error.message); return; }
+    vistaConfirmar();                         // error de red o del servidor: se puede volver a intentar
+    mensaje(error.message, true);
+    return;
+  }
+
+  if (pago.estado === "rechazado") { estado.pago = pago; vistaRechazado(pago.motivo || pago.mensaje); return; }
+
   estado.pago = pago;
   mostrar("vistaExito");
   $("#tituloPagos").textContent = "Pago confirmado";
@@ -315,6 +476,21 @@ async function confirmar() {
     ["Activa hasta", new Date(pago.membresia_hasta).toLocaleDateString("es-CO", { dateStyle: "long" })],
   ]);
   try { pintarEstadoMembresia(await PicksyAPI.estadoMembresia()); } catch { /* el estado se ve al recargar */ }
+}
+
+// ---------- Pantalla: pago rechazado ----------
+function vistaRechazado(motivo) {
+  const p = estado.pago || {};
+  mostrar("vistaRechazado");
+  $("#tituloPagos").textContent = "Pago rechazado";
+  mensaje("");
+  $("#motivoRechazo").textContent = motivo || "El pago no fue aprobado. Revisa los datos de tu método de pago e inténtalo de nuevo.";
+  filas($("#datosRechazo"), [
+    ["Referencia", p.referencia || "—"],
+    ["Membresía", p.plan_nombre ? `${p.plan_nombre} · ${p.meses} ${p.meses === 1 ? "mes" : "meses"}` : "—"],
+    ["Método", p.metodo || "—"],
+    ["Total", p.valor !== undefined ? pesos.format(p.valor) : "—", "total-fila"],
+  ]);
 }
 
 async function cancelar() {
@@ -331,5 +507,6 @@ async function cancelar() {
   $("#botonContinuar").addEventListener("click", continuar);
   $("#botonConfirmarPago").addEventListener("click", confirmar);
   $("#botonCancelarPago").addEventListener("click", cancelar);
+  $("#botonReintentar").addEventListener("click", () => vistaCheckout());
   await vistaCheckout();
 })();

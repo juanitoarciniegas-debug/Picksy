@@ -1,4 +1,5 @@
-const MAX_CARRITOS = 5;
+// El máximo de carritos ya no está fijo: depende del plan (ver js/limites.js).
+let usuarioCarritos = null;
 const $ = (s) => document.querySelector(s);
 
 const pesos = new Intl.NumberFormat("es-CO", {
@@ -20,20 +21,32 @@ let activo = null;
 let resultado = null;
 let carritoPendienteEliminar = null;
 
+function limitesActuales() {
+  return PicksyLimites.leerLimites(usuarioCarritos, carritos.length);
+}
+
 function actualizarLimiteCarritos() {
   const botonCrear = $("#formNuevo button[type='submit']");
   const aviso = $("#limiteCarritos");
+  const resumen = $("#resumenLimites");
 
-  const limiteAlcanzado = carritos.length >= MAX_CARRITOS;
+  const limites = limitesActuales();
+  const mensajeLimite = PicksyLimites.mensajeCarritosAgotados(limites);
+  const limiteAlcanzado = Boolean(mensajeLimite);
 
   if (botonCrear) {
     botonCrear.disabled = limiteAlcanzado;
   }
 
   if (aviso) {
-    aviso.textContent = limiteAlcanzado
-      ? `Has alcanzado el límite de ${MAX_CARRITOS} carritos. Elimina uno para crear otro.`
-      : `Tienes ${MAX_CARRITOS - carritos.length} espacio(s) disponible(s).`;
+    aviso.textContent = limiteAlcanzado ? mensajeLimite : "";
+  }
+
+  // "Te quedan X carritos y X búsquedas hoy". Se cuenta solo con lo cargado en esta página:
+  // las búsquedas restantes se refrescan al volver a entrar.
+  if (resumen) {
+    resumen.textContent = PicksyLimites.textoResumen(limites);
+    resumen.classList.toggle("agotado", limiteAlcanzado || PicksyLimites.mensajeBusquedasAgotadas(limites) !== "");
   }
 }
 
@@ -288,7 +301,7 @@ function pintarDetalle(c) {
     step: "1",
     value: String(c.presupuesto),
     "aria-label": "Presupuesto",
-    style: "max-width:150px"
+    class: "input-presupuesto"
   });
 
   const guardarPres = el("button", {
@@ -548,7 +561,7 @@ function pintarDetalle(c) {
     barra,
     tabla,
     el("div", {
-      style: "margin-top:14px"
+      class: "bloque-calcular"
     }, calcular)
   ];
 
@@ -600,11 +613,9 @@ function pintarDetalle(c) {
 
 $("#formNuevo").addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (carritos.length >= MAX_CARRITOS) {
-    mensaje(
-      `No puedes crear más de ${MAX_CARRITOS} carritos. Elimina uno para continuar.`,
-      true
-    );
+  const mensajeLimite = PicksyLimites.mensajeCarritosAgotados(limitesActuales());
+  if (mensajeLimite) {
+    mensaje(mensajeLimite, true);
     return;
   }
   const presupuesto = Number($("#nuevoPresupuesto").value);
@@ -701,6 +712,8 @@ $("#botonComparar").addEventListener("click", async () => {
       window.location.replace("login.html");
       return;
     }
+
+    usuarioCarritos = yo;
 
     await cargarLista();
 

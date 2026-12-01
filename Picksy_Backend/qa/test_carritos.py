@@ -126,11 +126,13 @@ def test_cp13_5b_eliminar_un_carrito_no_borra_el_producto_del_catalogo(client, u
     assert consulta_db("SELECT COUNT(*) FROM productos WHERE url = %s", (item["url"],))[0][0] == 1
 
 
-def test_cp13_6_maximo_30_carritos_por_usuario(client, u):
-    for _ in range(30):
+def test_cp13_6_maximo_5_carritos_por_usuario_normal(client, u):
+    """V7: la cuenta normal tiene 5 carritos (antes 30). El tope por plan sale de config.CARRITOS_USUARIO / CARRITOS_PREMIUM;
+    el caso premium (50) y el estado 'sin tope para soporte' se prueban en test_limites_verificacion_pagos.py."""
+    for _ in range(5):
         crear_carrito(client, u, 1000)
     r = client.post("/carritos", json={"presupuesto": 1000}, headers=u)
-    assert r.status_code == 409 and "30" in r.json()["detail"]
+    assert r.status_code == 409 and "5" in r.json()["detail"]
 
 
 # ----------------------------------------------------------------------------- productos del carrito

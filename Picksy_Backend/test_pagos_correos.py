@@ -61,6 +61,9 @@ def correos_enviados(monkeypatch):
 def _crear_cuenta():
     correo = f"pagos_{uuid.uuid4().hex[:8]}@test.com"
     USUARIOS.append(correo)
+    # CAMBIO (correo verificado): el registro exige que el correo esté verificado; aquí se marca como ya verificado.
+    _db("""INSERT INTO verificaciones_correo (correo, codigo_huella, expira_en, verificado_en) VALUES (%s, 'x', NOW(), NOW())
+           ON CONFLICT (correo) DO UPDATE SET verificado_en = NOW()""", (correo,))
     r1 = client.post("/auth/registro", json={"correo": correo, "contrasena": CLAVE})
     assert r1.status_code == 201, r1.text
     secreto = r1.json()["secreto"]

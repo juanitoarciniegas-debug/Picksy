@@ -37,7 +37,7 @@ function hayToken() {
 }
 
 // ---------- Petición base ----------
-function mensajeDeError(datos, estado) {
+function mensajeDeError(datos, estado, retryAfter = null) {
 
   // Formato nuevo del backend.
   if (datos?.error?.mensaje) {
@@ -57,7 +57,13 @@ function mensajeDeError(datos, estado) {
   if (estado === 401) return "Debes iniciar sesión.";
   if (estado === 403) return "No tienes permisos para realizar esta acción.";
   if (estado === 404) return "No se encontró el recurso solicitado.";
-  if (estado === 429) return "Has alcanzado el límite de búsquedas de hoy.";
+  // 429 genérico: sirve para cualquier ruta (registro, reenvío de código, login...).
+  // El mensaje específico de búsquedas lo arma app.js con la respuesta del backend.
+  if (estado === 429) {
+    return Number.isFinite(retryAfter) && retryAfter > 0
+      ? `Hiciste demasiadas solicitudes. Inténtalo de nuevo en ${retryAfter} segundos.`
+      : "Hiciste demasiadas solicitudes. Espera un momento e inténtalo de nuevo.";
+  }
 
   return "Ocurrió un error. Inténtalo de nuevo.";
 }
@@ -92,26 +98,39 @@ async function peticion(ruta, { metodo = "GET", cuerpo, conToken = false } = {})
   }
 
   if (!respuesta.ok) {
+    const retryAfterHeader = respuesta.headers.get("Retry-After");
+    const retryAfterNum = retryAfterHeader !== null ? Number(retryAfterHeader) : null;
+    const retryAfter = Number.isFinite(retryAfterNum) ? retryAfterNum : null;
 
-  const retryAfterHeader = respuesta.headers.get("Retry-After");
-
-  const retryAfter = retryAfterHeader !== null
-    ? Number(retryAfterHeader)
-    : null;
-
-  throw new ErrorApi(
-    mensajeDeError(datos, respuesta.status),
-    respuesta.status,
-    datos,
-    Number.isFinite(retryAfter) ? retryAfter : null
-  );
-}
+    throw new ErrorApi(
+      mensajeDeError(datos, respuesta.status, retryAfter),
+      respuesta.status,
+      datos,
+      retryAfter
+    );
+  }
   // CAMBIO (paginación): el total de filas viaja en la cabecera X-Total-Count; se deja disponible en la respuesta.
   const total = respuesta.headers.get("X-Total-Count");
   if (total !== null && Array.isArray(datos)) datos.total = Number(total);
   return datos;
 }
 
+
+// Verificación de correo previa al registro. Estos endpoints solo reciben el correo y el código;
+// los datos de la cuenta no se envían hasta que verificarCorreoRegistro confirme el código.
+async function enviarCodigoVerificacionRegistro(correo) {
+  return peticion("/auth/registro/enviar-codigo", {
+    metodo: "POST",
+    cuerpo: { correo }
+  });
+}
+
+async function verificarCorreoRegistro(correo, codigo) {
+  return peticion("/auth/registro/verificar-correo", {
+    metodo: "POST",
+    cuerpo: { correo, codigo }
+  });
+}
 
 async function registrar({ nombre, correo, contrasena }) {
   // El backend ignora "nombre" hasta que se agregue esa columna; enviarlo no rompe nada.
@@ -380,7 +399,8 @@ function exigirSesion() {
 }
 
 window.PicksyAPI = {
-  registrar, iniciarSesion, usuarioActual, cerrarSesion, hayToken,
+  registrar, enviarCodigoVerificacionRegistro, verificarCorreoRegistro,
+  iniciarSesion, usuarioActual, cerrarSesion, hayToken,
   buscarProductos, listarTiendas, ErrorApi,
   listarHistorial, borrarHistorial, borrarBusquedaDelHistorial,
   confirmarRegistro, completarLogin2FA, configurarPendiente2FA, activarPendiente2FA,

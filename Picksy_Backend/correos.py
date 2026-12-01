@@ -118,6 +118,24 @@ def _pagina(titulo: str, parrafos: list[str], filas: list[tuple[str, str]] | Non
     return "".join(partes)
 
 
+# ---------- 0. Verificar el correo al registrarse ----------
+def codigo_verificacion(destino: str, codigo: str, minutos: int) -> None:
+    texto = (
+        "Hola,\n\nTu código para crear tu cuenta de Picksy es:\n\n"
+        f"    {codigo}\n\n"
+        f"Vale {minutos} minutos y sirve una sola vez. Escríbelo en la página de registro.\n"
+        "Si no fuiste tú, ignora este mensaje: no se crea ninguna cuenta sin este código.\n"
+    )
+    cuerpo = _pagina(
+        "Verifica tu correo",
+        ["Este es tu código para crear tu cuenta de Picksy:"],
+        filas=[("Código", codigo)],
+        pie=f"Vale {minutos} minutos y sirve una sola vez. Si no fuiste tú, ignora este mensaje: "
+            "no se crea ninguna cuenta sin este código.",
+    )
+    enviar(destino, f"{codigo} es tu código de Picksy", texto, cuerpo)
+
+
 # ---------- 1. Recuperar contraseña ----------
 def recuperacion(destino: str, enlace: str, minutos: int) -> None:
     pasos = [
@@ -234,3 +252,14 @@ def pago_cancelado(destino: str, p: dict) -> None:
     texto = f"Hola,\n\nCancelaste el pago {p['referencia']} por {pesos(p['valor'])}. No se cobró nada.\n"
     cuerpo = _pagina("Pago cancelado", [f"Cancelaste el pago {p['referencia']} por {pesos(p['valor'])}. No se cobró nada."])
     enviar(destino, f"Pago cancelado en Picksy ({p['referencia']})", texto, cuerpo)
+
+
+def pago_rechazado(destino: str, p: dict) -> None:
+    texto = (f"Hola,\n\nTu pago {p['referencia']} por {pesos(p['valor'])} no fue aprobado: {p.get('motivo') or 'rechazado'}.\n"
+             "No se cobró nada. Puedes intentarlo de nuevo con otro método de pago.\n"
+             "Nota: Picksy está en modo de demostración; los pagos son simulados.\n")
+    cuerpo = _pagina("Tu pago no fue aprobado",
+                     [f"El pago {p['referencia']} por {pesos(p['valor'])} no fue aprobado: {p.get('motivo') or 'rechazado'}.",
+                      "No se cobró nada. Puedes intentarlo de nuevo con otro método de pago."],
+                     pie="Picksy está en modo de demostración: los pagos son simulados y no se cobra dinero real.")
+    enviar(destino, f"Pago no aprobado en Picksy ({p['referencia']})", texto, cuerpo)

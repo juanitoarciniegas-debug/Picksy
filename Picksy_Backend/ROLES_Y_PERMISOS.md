@@ -8,7 +8,8 @@ Picksy tiene **6 roles**. No existe el rol "invitado": por orden del profesor **
 | Permiso | usuario | premium | soporte | analista | moderador_tiendas | admin |
 |---|:-:|:-:|:-:|:-:|:-:|:-:|
 | Buscar, mochila, historial, membresía y pagos | sí | sí | sí | sí | sí | sí |
-| Búsquedas por día | **30** (sin membresía) | sin límite | sin límite | sin límite | sin límite | sin límite |
+| Búsquedas por día | **10** | **100** | sin límite | sin límite | sin límite | sin límite |
+| Carritos | **5** | **50** | 50 | 50 | 50 | 50 |
 | Ver usuarios, desbloquear cuentas y cerrar sesiones (`/soporte`) | no | no | **sí** | no | no | sí |
 | Ver estadísticas agregadas (`/analista`) | no | no | no | **sí** | no | sí |
 | Activar o desactivar tiendas (`/moderacion`) | no | no | no | no | **sí** | sí |
@@ -17,7 +18,10 @@ Picksy tiene **6 roles**. No existe el rol "invitado": por orden del profesor **
 Reglas importantes:
 
 - **Premium** es quien tiene el rol `premium` **o** una membresía vigente (aunque su rol siga siendo `usuario`).
-  Cuando la membresía vence, vuelve a tener el límite diario.
+  Cuando la membresía vence, vuelve a los límites del plan normal (10 búsquedas por día y 5 carritos).
+- **Plan normal:** 5 carritos y 10 búsquedas por día. **Premium:** 50 carritos y 100 búsquedas por día. El personal
+  (soporte, analista, moderador, admin) no tiene tope de búsquedas y puede tener hasta 50 carritos.
+  Si ya tenías más carritos de los que permite tu plan, no se borra ninguno: solo no puedes crear más.
 - El límite diario se reinicia a **medianoche, hora de Colombia**. Borrar el historial **no** lo reinicia.
   Al pasarse responde `429` con la cabecera `Retry-After` (segundos que faltan).
 - **Soporte** nunca ve contraseñas, secretos del Authenticator ni códigos de recuperación, y **no puede tocar
@@ -40,7 +44,7 @@ Reglas importantes:
 
 | Método y ruta | Rol | Qué hace |
 |---|---|---|
-| `GET /api/v1/auth/me` | cualquiera | (ya existía) ahora también trae `premium`, `limite_diario`, `busquedas_hoy` y `busquedas_restantes` (`null` = sin límite) |
+| `GET /api/v1/auth/me` | cualquiera | (ya existía) ahora también trae `premium`, `limite_diario`, `busquedas_hoy`, `busquedas_restantes` (`null` = sin límite), `limite_carritos`, `carritos_usados` y `carritos_restantes` |
 | `GET /api/v1/soporte/usuarios?q=&pagina=&limite=` | soporte | busca usuarios por correo (total en la cabecera `X-Total-Count`) |
 | `GET /api/v1/soporte/usuarios/{id}` | soporte | ficha: membresía, búsquedas de hoy, sesiones abiertas |
 | `POST /api/v1/soporte/usuarios/{id}/desbloquear` | soporte | quita el bloqueo por intentos fallidos |
@@ -55,9 +59,14 @@ Un rol sin permiso recibe `403`; sin sesión, `401`.
 
 ## Configuración
 
-`BUSQUEDAS_DIARIAS_USUARIO` en el `.env` (por defecto **30**). `0` = sin límite para todos: **ponlo en 0 antes de
-una prueba de carga**, porque una sola cuenta haciendo muchas búsquedas toparía con el límite y se vería como falla.
-Después de cambiarlo: `sudo systemctl restart picksy`.
+En el `.env` (después de cambiar algo: `sudo systemctl restart picksy`):
+
+| Variable | Por defecto | Qué controla |
+|---|:-:|---|
+| `BUSQUEDAS_DIARIAS_USUARIO` | **10** | búsquedas por día del plan normal. `0` = sin límite para todos: **ponlo en 0 antes de una prueba de carga**, porque una sola cuenta haciendo muchas búsquedas toparía con el límite y se vería como falla |
+| `BUSQUEDAS_DIARIAS_PREMIUM` | **100** | búsquedas por día de Premium |
+| `CARRITOS_USUARIO` | **5** | carritos del plan normal |
+| `CARRITOS_PREMIUM` | **50** | carritos de Premium (y del personal) |
 
 ## Qué tocó este cambio en la base de datos
 

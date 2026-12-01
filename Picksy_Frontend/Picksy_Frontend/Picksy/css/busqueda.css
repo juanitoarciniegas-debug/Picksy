@@ -136,3 +136,62 @@
   }
 
 }
+
+/* Ordenamiento de resultados por precio */
+.sort-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+
+.sort-button {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 10px 15px;
+  background: white;
+  color: var(--green);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background .2s ease, color .2s ease, border-color .2s ease, box-shadow .2s ease;
+}
+
+.sort-button:hover {
+  border-color: var(--green);
+  background: var(--green-soft);
+}
+
+.sort-button.active {
+  border-color: var(--green);
+  background: var(--green);
+  color: white;
+  box-shadow: 0 4px 12px rgba(35, 63, 43, .16);
+}
+
+.sort-button:focus-visible {
+  outline: 3px solid rgba(138, 161, 107, .35);
+  outline-offset: 2px;
+}
+
+@media (max-width: 620px) {
+  .section-heading {
+    align-items: stretch;
+  }
+
+  .sort-actions {
+    justify-content: flex-start;
+  }
+
+  .sort-button {
+    flex: 1 1 145px;
+  }
+}
+
+/* Límite alcanzado (búsquedas o carritos) */
+.search-counter.agotado {
+  color: #B54E51;
+  font-weight: 700;
+}

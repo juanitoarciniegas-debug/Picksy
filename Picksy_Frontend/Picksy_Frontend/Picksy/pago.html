@@ -10,9 +10,7 @@
   <link rel="stylesheet" href="css/carrito.css">
   <link rel="stylesheet" href="css/pago.css">
   <!-- CAMBIO (pagos): página nueva. Sin sesión manda al login. -->
-  <script>
-    try { if (!localStorage.getItem("picksy_token") && !sessionStorage.getItem("picksy_token")) location.replace("login.html"); } catch (e) { }
-  </script>
+  <script src="js/guardia.js"></script>
   <script src="js/api.js" defer></script>
   <script src="js/pago.js" defer></script>
 </head>
@@ -41,8 +39,9 @@
       Picksy no vende productos: lo único que cobramos es el uso de la página. Elige el plan que prefieras.
     </p>
     <p class="aviso-demo" role="note">
-      <strong>Modo demostración:</strong> el pago es simulado y no se cobra dinero real.
-      Por tu seguridad nunca te pedimos el número completo de la tarjeta ni el código de seguridad.
+      <strong>Modo simulación:</strong> el pago es de prueba y no se cobra dinero real. Usa tarjetas de prueba,
+      por ejemplo <strong>4242 4242 4242 4242</strong> (Visa), con cualquier fecha futura y un CVV de 3 dígitos.
+      El número completo y el CVV solo se revisan en tu navegador: no se envían ni se guardan.
     </p>
     <p class="form-feedback" id="pagoFeedback" role="status" aria-live="polite"></p>
 
@@ -88,6 +87,15 @@
       </div>
     </section>
 
+    <!-- ===== Pantalla: cargando ===== -->
+    <section id="vistaCargando" hidden>
+      <div class="panel-caja panel-centro" role="status" aria-live="polite">
+        <div class="spinner" aria-hidden="true"></div>
+        <h2 id="cargandoTitulo">Procesando tu pago…</h2>
+        <p class="muted" id="cargandoTexto">No cierres ni recargues esta página.</p>
+      </div>
+    </section>
+
     <!-- ===== Vista 2: confirmar el pago (ya se envió el correo) ===== -->
     <section id="vistaConfirmar" hidden>
       <div class="panel-caja panel-centro">
@@ -116,6 +124,21 @@
         <div class="modal-actions">
           <a class="button button-secondary" href="pago.html">Ver mis pagos</a>
           <a class="button button-primary" href="index.html">Seguir comparando</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== Pantalla: pago rechazado ===== -->
+    <section id="vistaRechazado" hidden>
+      <div class="panel-centro panel-caja">
+        <div class="icono-pago icono-rechazo" aria-hidden="true">✕</div>
+        <h2>Pago rechazado</h2>
+        <p class="muted" id="motivoRechazo"></p>
+        <dl class="dialogo-datos" id="datosRechazo"></dl>
+        <p class="muted">No se cobró nada. Puedes intentarlo de nuevo o elegir otro método de pago.</p>
+        <div class="modal-actions">
+          <a class="button button-secondary" href="index.html">Volver a Picksy</a>
+          <button class="button button-primary" id="botonReintentar" type="button">Intentar de nuevo</button>
         </div>
       </div>
     </section>
