@@ -1,6 +1,6 @@
 # Matriz de trazabilidad (generada por el bot)
 
-Ejecución `47558071741-1` · 2026-12-05 19:11:59 UTC · commit `236e710` · versión v3
+Ejecución `47689568596-1` · 2026-12-06 19:09:44 UTC · commit `236e710` · versión v3
 
 | Requisito | Prioridad | Título | Estado | Casos que lo cubren |
 |---|---|---|---|---|
