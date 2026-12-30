@@ -99,3 +99,4 @@ fecha_hora_utc,id_ejecucion,disparador,commit,rama,version_software,resultado,to
 2026-12-27 17:20:13,52143957470-1,schedule,236e710340518fe23709e53818c2b645e9955b76,main,v3,FALLÓ,9,7,2,0,0,0,0,,sí,35.9,1,25,https://github.com/juanitoarciniegas-debug/Picksy/actions/runs/52143957470
 2026-12-28 21:26:52,52388872956-1,schedule,236e710340518fe23709e53818c2b645e9955b76,main,v3,FALLÓ,9,7,2,0,0,0,0,,sí,35.6,1,25,https://github.com/juanitoarciniegas-debug/Picksy/actions/runs/52388872956
 2026-12-29 18:42:36,52588249430-1,schedule,236e710340518fe23709e53818c2b645e9955b76,main,v3,FALLÓ,9,7,2,0,0,0,0,,sí,38.4,1,25,https://github.com/juanitoarciniegas-debug/Picksy/actions/runs/52588249430
+2026-12-30 22:32:13,52811959243-1,schedule,236e710340518fe23709e53818c2b645e9955b76,main,v3,FALLÓ,9,7,2,0,0,0,0,,sí,35.4,1,25,https://github.com/juanitoarciniegas-debug/Picksy/actions/runs/52811959243
